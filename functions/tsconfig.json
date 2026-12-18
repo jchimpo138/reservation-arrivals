@@ -6,8 +6,10 @@
     "noUnusedLocals": true,
     "noImplicitReturns": true,
     "skipLibCheck": true,
-    "rootDir": "src",
-    "outDir": "lib"
+    "rootDir": "..",
+    "outDir": "lib",
+    "types": ["node"]
   },
-  "include": ["src"]
+  "include": ["src", "../shared"],
+  "exclude": ["src/**/*.spec.ts"]
 }

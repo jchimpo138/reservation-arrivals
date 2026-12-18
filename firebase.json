@@ -2,7 +2,33 @@
   "hosting": {
     "public": "dist/reservation-arrivals/browser",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
-    "rewrites": [{ "source": "**", "destination": "/index.html" }]
+    "rewrites": [
+      {
+        "source": "/api/invitation",
+        "function": {
+          "functionId": "checkInvitation",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/magic-link",
+        "function": {
+          "functionId": "generateMagicLink",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/flight",
+        "function": {
+          "functionId": "submitFlight",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
   },
   "functions": [
     {
@@ -17,11 +43,27 @@
   },
   "emulators": {
     "singleProjectMode": true,
-    "hub": { "port": 4410 },
-    "logging": { "port": 4510 },
-    "ui": { "enabled": true, "port": 4010 },
-    "hosting": { "port": 5200 },
-    "functions": { "port": 5201 },
-    "firestore": { "port": 8280 }
+    "hub": {
+      "port": 4410
+    },
+    "auth": {
+      "port": 9399
+    },
+    "logging": {
+      "port": 4510
+    },
+    "ui": {
+      "enabled": true,
+      "port": 4010
+    },
+    "hosting": {
+      "port": 5200
+    },
+    "functions": {
+      "port": 5201
+    },
+    "firestore": {
+      "port": 8280
+    }
   }
 }

@@ -1,0 +1,136 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { logger } from 'firebase-functions';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { FlightInfoPayload } from '../../shared/flight';
+import { MRG_URL, outcomeOf, sendToMrg } from './mrg';
+
+describe('outcomeOf', () => {
+  it.each([
+    [200, 'true', 'sent'],
+    [200, ' true\n', 'sent'],
+    [200, 'false', 'problem'],
+    [200, '', 'problem'],
+    [200, 'TRUE', 'problem'],
+    [200, '{"ok":true}', 'problem'],
+    [201, 'true', 'problem'],
+    [204, '', 'problem'],
+    [301, '', 'problem'],
+    [302, '', 'problem'],
+    [400, '<html>Bad Request</html>', 'not-sent'],
+    [401, '', 'not-sent'],
+    [403, '', 'not-sent'],
+    [404, '', 'not-sent'],
+    [422, 'false', 'not-accepted'],
+    [500, '', 'problem'],
+    [503, '', 'problem'],
+  ])('%i %j -> %s', (status, body, expected) => {
+    expect(outcomeOf(status, body)).toBe(expected);
+  });
+});
+
+describe('sendToMrg', () => {
+  const flight: FlightInfoPayload = {
+    airline: 'TEST Airline',
+    flightNumber: 'TT 1234',
+    arrivalDate: '2026-12-25',
+    arrivalTime: '12:00',
+    numOfGuests: 2,
+    comments: 'Car seat please',
+  };
+  const requests: {
+    method?: string;
+    url?: string;
+    headers: IncomingMessage['headers'];
+    body: string;
+  }[] = [];
+
+  // A throwaway local server standing in for MRG. Each path gives one kind of reply.
+  const replies: Record<string, (res: ServerResponse) => void> = {
+    '/ok': (res) => res.writeHead(200).end('true'),
+    '/false': (res) => res.writeHead(200).end('false'),
+    '/created': (res) => res.writeHead(201).end('true'),
+    '/422': (res) => res.writeHead(422).end('false'),
+    '/401': (res) => res.writeHead(401).end(),
+    '/500': (res) => res.writeHead(500).end(),
+    '/redirect': (res) => res.writeHead(302, { location: '/ok' }).end(),
+    '/drop': (res) => res.socket?.destroy(),
+  };
+  let server: Server;
+  let base: string;
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        requests.push({ method: req.method, url: req.url, headers: req.headers, body });
+        replies[req.url ?? '']?.(res);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+
+  const send = (path: string) => sendToMrg(flight, 'test-token', 'Test Candidate', base + path);
+
+  it('defaults to the real MRG endpoint', () => {
+    expect(MRG_URL).toBe('https://us-central1-crm-sdk.cloudfunctions.net/flightInfoChallenge');
+  });
+
+  it('POSTs the exact payload with the token and candidate headers', async () => {
+    requests.length = 0;
+    expect(await send('/ok')).toBe('sent');
+    expect(requests).toHaveLength(1);
+    const [request] = requests;
+    expect(request.method).toBe('POST');
+    expect(request.headers['token']).toBe('test-token');
+    expect(request.headers['candidate']).toBe('Test Candidate');
+    expect(request.headers['content-type']).toBe('application/json');
+    expect(JSON.parse(request.body)).toEqual(flight);
+  });
+
+  it.each([
+    ['/false', 'problem'],
+    ['/created', 'problem'],
+    ['/422', 'not-accepted'],
+    ['/401', 'not-sent'],
+    ['/500', 'problem'],
+  ])('%s -> %s', async (path, expected) => {
+    expect(await send(path)).toBe(expected);
+  });
+
+  it('does not follow a redirect (a followed POST would become a GET)', async () => {
+    requests.length = 0;
+    expect(await send('/redirect')).toBe('problem');
+    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual(['POST /redirect']);
+  });
+
+  it('treats a dropped connection as a problem (the details may have arrived)', async () => {
+    expect(await send('/drop')).toBe('problem');
+  });
+
+  it('treats a refused connection as not sent', async () => {
+    // A port that was free a moment ago, so nothing is listening on it.
+    const spare = createServer();
+    await new Promise<void>((resolve) => spare.listen(0, '127.0.0.1', resolve));
+    const { port } = spare.address() as AddressInfo;
+    await new Promise((resolve) => spare.close(resolve));
+    expect(await sendToMrg(flight, 't', 'c', `http://127.0.0.1:${port}/`)).toBe('not-sent');
+  });
+
+  it('logs only the status and outcome, never the token or the details', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+    await send('/ok');
+    expect(info).toHaveBeenCalledWith('MRG reply', { status: 200, outcome: 'sent' });
+    const logged = JSON.stringify(info.mock.calls);
+    for (const secret of ['test-token', 'TT 1234', 'Car seat please', 'TEST Airline']) {
+      expect(logged).not.toContain(secret);
+    }
+    info.mockRestore();
+  });
+});
