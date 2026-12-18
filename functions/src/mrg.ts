@@ -29,6 +29,7 @@ export async function sendToMrg(
 ): Promise<Outcome> {
   let outcome: Outcome;
   let status: number | undefined;
+  const started = Date.now();
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -45,6 +46,6 @@ export async function sendToMrg(
     outcome = NEVER_CONNECTED.includes(code) ? 'not-sent' : 'problem';
   }
   // Never log the token or the guest's details.
-  logger.info('MRG reply', { status, outcome });
+  logger.info('MRG reply', { status, outcome, ms: Date.now() - started });
   return outcome;
 }

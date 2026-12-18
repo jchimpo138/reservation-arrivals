@@ -29,12 +29,17 @@ export function validateFlight(
   const errors: FlightErrors = {};
 
   const airline = text('airline');
-  if (airline.length < 2 || airline.length > 60) errors.airline = 'Enter the airline name.';
+  if (airline.length < 2 || airline.length > 60) {
+    errors.airline =
+      airline.length > 60 ? 'Use 60 characters or fewer for the airline' : 'Enter the airline';
+  }
 
   const flightNumber = text('flightNumber');
   // Airline code (2 characters with a letter, like DL or B6, or 3 letters), then 1-4 digits.
   if (!/^([A-Za-z]{2,3}|[A-Za-z]\d|\d[A-Za-z]) ?\d{1,4}[A-Za-z]?$/.test(flightNumber)) {
-    errors.flightNumber = 'Enter a flight number like AA 1234.';
+    errors.flightNumber = flightNumber
+      ? 'Enter a flight number like BA117 or DL89'
+      : 'Enter the flight number';
   }
 
   // Compared as UTC dates. A day of leeway in the past allows for time zones behind UTC.
@@ -46,12 +51,16 @@ export function validateFlight(
   const earliest = new Date(now - DAY_MS).toISOString().slice(0, 10);
   const latest = new Date(now + 365 * DAY_MS).toISOString().slice(0, 10);
   if (!isRealDate || arrivalDate < earliest || arrivalDate > latest) {
-    errors.arrivalDate = 'Enter an arrival date within the next year.';
+    errors.arrivalDate = !isRealDate
+      ? 'Choose the arrival date'
+      : arrivalDate < earliest
+        ? 'Choose today or a later date'
+        : 'Choose a date within the next year';
   }
 
   const arrivalTime = text('arrivalTime');
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(arrivalTime)) {
-    errors.arrivalTime = 'Enter the arrival time.';
+    errors.arrivalTime = 'Enter the arrival time';
   }
 
   const numOfGuests = value['numOfGuests'];
@@ -61,13 +70,16 @@ export function validateFlight(
     numOfGuests < 1 ||
     numOfGuests > MAX_GUESTS
   ) {
-    errors.numOfGuests = `Enter the number of guests, from 1 to ${MAX_GUESTS}.`;
+    errors.numOfGuests =
+      typeof numOfGuests === 'number'
+        ? `Enter a whole number, 1 to ${MAX_GUESTS}`
+        : 'Enter the number of guests';
   }
 
   const comments = text('comments');
   const commentsGiven = value['comments'] !== undefined && value['comments'] !== null;
   if (commentsGiven && (typeof value['comments'] !== 'string' || comments.length > MAX_COMMENTS)) {
-    errors.comments = `Comments can be up to ${MAX_COMMENTS} characters.`;
+    errors.comments = `Shorten your comments to ${MAX_COMMENTS} characters (it’s ${comments.length} now)`;
   }
 
   if (Object.keys(errors).length > 0) return { errors };

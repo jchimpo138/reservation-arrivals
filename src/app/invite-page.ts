@@ -16,6 +16,8 @@ function takeTokenFromAddress(): string {
 @Component({
   selector: 'app-invite-page',
   imports: [FlightPage],
+  // Another link opened in this tab changes only the part after #, which doesn't load the page again.
+  host: { '(window:hashchange)': 'onHashChange()' },
   template: `
     @switch (view()) {
       @case ('no-link') {
@@ -23,12 +25,12 @@ function takeTokenFromAddress(): string {
         <p>To add your flight details, open the link in the invitation email we sent you.</p>
       }
       @case ('checking') {
-        <p role="status">Opening your invitation…</p>
+        <p role="status">Checking your link…</p>
       }
       @case ('failed') {
-        <h2>Your invitation didn't open</h2>
+        <h2>We couldn’t load your flight</h2>
         <p class="notice error" role="alert">Something went wrong. Please try again.</p>
-        <button type="button" (click)="check()">Try again</button>
+        <button type="button" class="main" (click)="check()">Try again</button>
       }
       @case ('ok') {
         <h2>Welcome, {{ name() }}</h2>
@@ -51,7 +53,7 @@ function takeTokenFromAddress(): string {
         <p>Please contact your reservation agent.</p>
       }
       @case ('invalid') {
-        <h2>This link isn't valid</h2>
+        <h2>That link didn’t work</h2>
         <p>Please open the link exactly as it appears in your invitation email.</p>
       }
     }
@@ -66,6 +68,15 @@ export class InvitePage {
 
   constructor() {
     if (this.token) void this.check();
+  }
+
+  /** Starts over with the new link, so it is read and removed like the first one. */
+  protected onHashChange() {
+    if (location.hash.slice(1)) this.reload();
+  }
+
+  protected reload() {
+    location.reload();
   }
 
   /** Asks the server what the link can do. This never uses up the link. */

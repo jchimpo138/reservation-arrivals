@@ -4,7 +4,15 @@ import { RouterOutlet } from '@angular/router';
 @Component({
   imports: [RouterOutlet],
   selector: 'app-root',
-  styleUrl: './app.scss',
-  templateUrl: './app.html',
+  template: `
+    <header class="site-header">
+      <h1><img src="/favicon.svg" alt="" width="36" height="36" />Vacation Arrival Info</h1>
+    </header>
+    <main>
+      <div class="card">
+        <router-outlet />
+      </div>
+    </main>
+  `,
 })
 export class App {}

@@ -82,7 +82,7 @@ const GENERATE_FAILED: Record<number, string> = {
           Each magic link is a real invitation for a random test reservation. Flight details sent
           with it go to MRG's flight-info API, so please don't enter personal information.
         </p>
-        <button type="button" (click)="generate()" [disabled]="busy()">
+        <button type="button" class="main" (click)="generate()" [disabled]="busy()">
           {{ busy() ? 'Generating…' : 'Generate Magic Link' }}
         </button>
         @if (message()) {

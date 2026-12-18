@@ -7,6 +7,7 @@ import {
   type FlightErrors,
   type FlightInfoPayload,
 } from '../../shared/flight';
+import { Confetti } from './confetti';
 import type { LinkState } from './invite-page';
 import { postJson } from './post-json';
 
@@ -14,19 +15,23 @@ type Failure = 'not-accepted' | 'not-sent' | 'problem';
 
 const FAILURE_TEXT: Record<Failure, string> = {
   'not-accepted':
-    'Your flight details were not sent. They were not accepted, so please check them and try again.',
-  'not-sent': 'Your flight details were not sent. Please try again.',
+    'Your flight details were not sent. You’re not done yet. These details weren’t accepted. Please change what’s wrong and send them again.',
+  'not-sent':
+    'Your flight details were not sent. You’re not done yet. Your resort doesn’t have these details. Please try again.',
   problem:
-    "There was a problem sending your flight details. You're not done yet. Please try again.",
+    'There was a problem sending your flight details. You’re not done yet. Please try again.',
 };
 
 @Component({
   selector: 'app-flight-page',
-  imports: [ReactiveFormsModule],
+  imports: [Confetti, ReactiveFormsModule],
   template: `
     @if (sent(); as flight) {
-      <h2>Your flight details were sent</h2>
-      <p class="notice success" role="status">You're all set. There's nothing more to do.</p>
+      <app-confetti />
+      <h2>Congratulations! You’re all set!</h2>
+      <p class="notice success" role="status">
+        We have your flight details. All that’s left is to pack and enjoy your trip!
+      </p>
       @if (linkLeftOpen()) {
         <p>
           Your link couldn't be closed, so it may still open this form. There's no need to send your
@@ -34,13 +39,15 @@ const FAILURE_TEXT: Record<Failure, string> = {
         </p>
       }
       <dl class="summary">
+        <dt>Arrival date</dt>
+        <dd>{{ flight.arrivalDate }}</dd>
+        <dt>Arrival time</dt>
+        <dd>{{ flight.arrivalTime }}</dd>
         <dt>Airline</dt>
         <dd>{{ flight.airline }}</dd>
         <dt>Flight number</dt>
         <dd>{{ flight.flightNumber }}</dd>
-        <dt>Arrival</dt>
-        <dd>{{ flight.arrivalDate }} at {{ flight.arrivalTime }}</dd>
-        <dt>Guests</dt>
+        <dt>Number of guests</dt>
         <dd>{{ flight.numOfGuests }}</dd>
         @if (flight.comments) {
           <dt>Comments</dt>
@@ -48,7 +55,7 @@ const FAILURE_TEXT: Record<Failure, string> = {
         }
       </dl>
     } @else {
-      <p>Tell us when you land so your airport pickup can be arranged.</p>
+      <p>Tell us about your flight so your resort can get ready to welcome you.</p>
       @if (failure(); as failure) {
         <p class="notice error" role="alert">{{ failureText[failure] }}</p>
       }
@@ -68,10 +75,10 @@ const FAILURE_TEXT: Record<Failure, string> = {
           id="flightNumber"
           formControlName="flightNumber"
           autocomplete="off"
-          placeholder="AA 1234"
           [attr.aria-invalid]="!!errors().flightNumber"
-          aria-describedby="flightNumber-error"
+          aria-describedby="flightNumber-hint flightNumber-error"
         />
+        <p class="hint" id="flightNumber-hint">For example, BA117 or DL89</p>
         <p class="field-error" id="flightNumber-error">{{ errors().flightNumber }}</p>
 
         <label for="arrivalDate">Arrival date</label>
@@ -80,18 +87,21 @@ const FAILURE_TEXT: Record<Failure, string> = {
           type="date"
           formControlName="arrivalDate"
           [attr.aria-invalid]="!!errors().arrivalDate"
-          aria-describedby="arrivalDate-error"
+          aria-describedby="arrival-hint arrivalDate-error"
         />
         <p class="field-error" id="arrivalDate-error">{{ errors().arrivalDate }}</p>
 
-        <label for="arrivalTime">Arrival time (local)</label>
+        <label for="arrivalTime">Arrival time</label>
         <input
           id="arrivalTime"
           type="time"
           formControlName="arrivalTime"
           [attr.aria-invalid]="!!errors().arrivalTime"
-          aria-describedby="arrivalTime-error"
+          aria-describedby="arrival-hint arrivalTime-error"
         />
+        <p class="hint" id="arrival-hint">
+          Enter the local arrival date and time printed on your itinerary—not your departure time.
+        </p>
         <p class="field-error" id="arrivalTime-error">{{ errors().arrivalTime }}</p>
 
         <label for="numOfGuests">Number of guests</label>
@@ -102,8 +112,9 @@ const FAILURE_TEXT: Record<Failure, string> = {
           [max]="maxGuests"
           formControlName="numOfGuests"
           [attr.aria-invalid]="!!errors().numOfGuests"
-          aria-describedby="numOfGuests-error"
+          aria-describedby="numOfGuests-hint numOfGuests-error"
         />
+        <p class="hint" id="numOfGuests-hint">Include yourself</p>
         <p class="field-error" id="numOfGuests-error">{{ errors().numOfGuests }}</p>
 
         <label for="comments">Comments (optional)</label>
@@ -113,8 +124,12 @@ const FAILURE_TEXT: Record<Failure, string> = {
           [maxlength]="maxComments"
           formControlName="comments"
           [attr.aria-invalid]="!!errors().comments"
-          aria-describedby="comments-error"
+          aria-describedby="comments-hint comments-error"
         ></textarea>
+        <p class="hint" id="comments-hint">
+          We’ll pass this along, but can’t guarantee special requests. Please don’t include personal
+          information.
+        </p>
         <p class="field-error" id="comments-error">{{ errors().comments }}</p>
 
         <button type="submit" [disabled]="sending()">

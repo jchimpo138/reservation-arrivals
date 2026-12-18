@@ -123,10 +123,14 @@ describe('sendToMrg', () => {
     expect(await sendToMrg(flight, 't', 'c', `http://127.0.0.1:${port}/`)).toBe('not-sent');
   });
 
-  it('logs only the status and outcome, never the token or the details', async () => {
+  it('logs only the status, outcome and time taken, never the token or the details', async () => {
     const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
     await send('/ok');
-    expect(info).toHaveBeenCalledWith('MRG reply', { status: 200, outcome: 'sent' });
+    expect(info).toHaveBeenCalledWith('MRG reply', {
+      status: 200,
+      outcome: 'sent',
+      ms: expect.any(Number),
+    });
     const logged = JSON.stringify(info.mock.calls);
     for (const secret of ['test-token', 'TT 1234', 'Car seat please', 'TEST Airline']) {
       expect(logged).not.toContain(secret);

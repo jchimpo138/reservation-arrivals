@@ -1,121 +1,253 @@
+// Theme: green brand, Oswald headings, Lato text, white card.
 :root {
-  --ink: #1d2733;
-  --muted: #5b6673;
-  --line: #c9d1da;
-  --brand: #0b5e7e;
-  --error: #b3261e;
-  --success: #1e6b3a;
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
-  color: var(--ink);
-  line-height: 1.5;
+  --green: #4c8341;
+  --green-dark: #3b6a32;
+  --green-deep: #2c5125;
+  --green-tint: #edf4eb;
+  --strong: #1f1f1f;
+  --ink: #3a3a3a;
+  --muted: #54595f;
+  --field: #767676;
+  --page: #f8f8f8;
+  --red: #b82d2d;
+  --red-tint: #fbeeee;
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
-  background: #f5f7f9;
+  background: var(--page);
+  color: var(--ink);
+  font:
+    400 1.0625rem/1.5 Lato,
+    sans-serif;
+}
+
+button,
+input,
+textarea {
+  color: inherit;
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--strong);
+  outline-offset: 3px;
 }
 
 .site-header {
-  background: var(--brand);
+  display: flex;
+  align-items: center;
+  min-height: 4rem;
+  padding: 0.4rem 1rem;
+  background: var(--green);
   color: #fff;
-  padding: 1rem;
 
   h1 {
-    margin: 0 auto;
-    max-width: 34rem;
-    font-size: 1.25rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0;
+    font:
+      500 1.125rem/1.2 Oswald,
+      sans-serif;
+  }
+
+  // The same picture as the browser tab, lifted off the green header.
+  img {
+    width: 2rem;
+    height: 2rem;
+    filter: drop-shadow(0 1px 2px rgb(0 0 0 / 35%));
   }
 }
 
 main {
-  max-width: 34rem;
-  margin: 1.5rem auto;
-  padding: 0 1rem;
+  max-width: 35rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+.card {
+  // The confetti bursts from its bottom center.
+  position: relative;
+  padding: 1.5rem 1.25rem;
+  border-radius: 1.5rem;
+  background: #fff;
+  box-shadow: 0 2px 14px rgb(0 0 0 / 12%);
 }
 
 h2 {
-  font-size: 1.4rem;
   margin: 0 0 0.75rem;
+  color: var(--green-dark);
+  text-wrap: balance;
+  font:
+    500 1.5rem/1.2 Oswald,
+    sans-serif;
+}
+
+// Each page's own title gets the short green rule underneath.
+:is(app-invite-page, app-tester-page) > h2 {
+  font-size: 1.875rem;
+
+  &::after {
+    content: '';
+    display: block;
+    width: 5rem;
+    margin: 0.85rem 0 1rem;
+    border-top: 2px solid var(--green);
+  }
+}
+
+p {
+  margin: 0 0 1rem;
+  overflow-wrap: break-word;
 }
 
 label {
   display: block;
-  font-weight: 600;
-  margin-top: 0.75rem;
+  margin: 0.75rem 0 0.25rem;
+  color: var(--strong);
+  font-weight: 700;
 }
 
 input,
 textarea {
-  box-sizing: border-box;
+  display: block;
   width: 100%;
-  padding: 0.6rem;
-  font: inherit;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  min-width: 0;
+  min-height: 3.125rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--field);
+  border-radius: 0.75rem;
   background: #fff;
 
   &[aria-invalid='true'] {
-    border-color: var(--error);
+    border: 2px solid var(--red);
   }
 }
 
+textarea {
+  resize: vertical;
+}
+
+// Keeps room for one line, so a new error doesn't move the button someone is about to tap.
+.hint {
+  margin: 0.3rem 0 0;
+  font-size: 1rem;
+}
+
 .field-error {
-  color: var(--error);
-  font-size: 0.9rem;
-  margin: 0.25rem 0 0;
-  min-height: 1.35em;
+  min-height: 1.6rem;
+  margin: 0.3rem 0 0;
+  color: var(--red);
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 button {
-  margin-top: 1rem;
-  padding: 0.7rem 1.4rem;
-  font: inherit;
-  font-weight: 600;
-  color: #fff;
-  background: var(--brand);
-  border: 0;
-  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 3.125rem;
+  margin-top: 0.85rem;
+  padding: 0.55rem 1.5rem;
+  border: 2px solid var(--green-dark);
+  border-radius: 2rem;
+  background: #fff;
+  color: var(--green-dark);
+  font-weight: 700;
   cursor: pointer;
 
-  &:disabled {
-    opacity: 0.6;
+  &:hover {
+    background: var(--green-tint);
+  }
+
+  // The page's main action.
+  &[type='submit'],
+  &.main {
+    background: var(--green-dark);
+    color: #fff;
+
+    &:hover {
+      background: var(--green-deep);
+    }
+  }
+
+  &:disabled,
+  &:disabled:hover {
+    border-color: #dcdfdb;
+    background: #dcdfdb;
+    color: var(--muted);
     cursor: default;
   }
 }
 
 .notice {
-  padding: 0.75rem 1rem;
-  border-radius: 6px;
-  border-left: 4px solid;
-
-  &.error {
-    color: var(--error);
-    border-color: var(--error);
-    background: #fdecea;
-  }
+  padding: 0.9rem 1rem;
+  border-radius: 0.75rem;
 
   &.success {
-    color: var(--success);
-    border-color: var(--success);
-    background: #e8f5ec;
+    background: var(--green-tint);
+    color: var(--green-deep);
+  }
+
+  &.error {
+    background: var(--red-tint);
+    color: var(--red);
   }
 }
 
+// The flight details on the confirmation page.
 .summary {
   display: grid;
   grid-template-columns: max-content 1fr;
   gap: 0.4rem 1rem;
+  margin: 0;
+  padding: 1rem 1.15rem;
+  border: 1px solid #d5dbd3;
+  border-radius: 1rem;
 
   dt {
-    font-weight: 600;
+    color: var(--strong);
+    font-weight: 700;
   }
 
   dd {
     margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (min-width: 40rem) {
+  .site-header {
+    padding-inline: 2.5rem;
+
+    h1 {
+      font-size: 1.375rem;
+    }
+
+    img {
+      width: 2.25rem;
+      height: 2.25rem;
+    }
+  }
+
+  main {
+    padding-top: 3rem;
+  }
+
+  .card {
+    padding: 2.25rem;
+  }
+
+  :is(app-invite-page, app-tester-page) > h2 {
+    font-size: 2.25rem;
   }
 }
