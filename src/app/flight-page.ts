@@ -8,7 +8,7 @@ import {
   type FlightErrors,
   type FlightField,
   type FlightInfoPayload,
-} from '../../shared/flight';
+} from '../../shared/flight-validation';
 import { AirlineField } from './airline-field';
 import { codeMismatch } from './airlines';
 import { Confetti } from './confetti';

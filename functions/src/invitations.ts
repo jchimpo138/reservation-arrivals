@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Timestamp } from 'firebase-admin/firestore';
-import { arrivalDates } from '../../shared/flight';
+import { arrivalDates } from '../../shared/flight-validation';
 
 /** A simulated MRG reservation: reservations/{reservationId}. */
 export interface Reservation {

@@ -8,11 +8,6 @@
   "projects": {
     "reservation-arrivals": {
       "projectType": "application",
-      "schematics": {
-        "@schematics/angular:component": {
-          "style": "scss"
-        }
-      },
       "root": "",
       "sourceRoot": "src",
       "prefix": "app",
@@ -68,9 +63,6 @@
         "serve": {
           "builder": "@angular/build:dev-server",
           "configurations": {
-            "production": {
-              "buildTarget": "reservation-arrivals:build:production"
-            },
             "development": {
               "buildTarget": "reservation-arrivals:build:development"
             }

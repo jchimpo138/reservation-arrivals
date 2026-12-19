@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrivalDates, validateFlight, type FlightErrors } from '../../shared/flight';
+import { arrivalDates, validateFlight, type FlightErrors } from '../../shared/flight-validation';
 
 // A fixed "now": 2026-12-18 at noon UTC.
 const NOW = Date.parse('2026-12-18T12:00:00Z');
@@ -47,18 +47,28 @@ describe('validateFlight: required fields', () => {
 });
 
 describe('validateFlight: individual rules', () => {
-  it.each(['De', 'Aeroméxico', '日本航空', "L'Avion", 'x'.repeat(60)])(
+  it.each(['De', '9 Air', 'Aeroméxico', '日本航空', "L'Avion", 'x'.repeat(60)])(
     'accepts airline %j',
     (airline) => {
       expect(withField('airline', airline)).toEqual([]);
     },
   );
-  it.each(['', '   ', 'D', 'x'.repeat(61), 5, {}, 'De\u0000lta', 'Delta\u0007'])(
-    'rejects airline %j',
-    (airline) => {
-      expect(withField('airline', airline)).toEqual(['airline']);
-    },
-  );
+  it.each([
+    '',
+    '   ',
+    'D',
+    'x'.repeat(61),
+    5,
+    {},
+    'De\u0000lta',
+    'Delta\u0007',
+    '\u200b\u200b',
+    'Delta\u202e',
+    '--',
+    '12',
+  ])('rejects airline %j', (airline) => {
+    expect(withField('airline', airline)).toEqual(['airline']);
+  });
 
   it.each([
     'DL 1234',
@@ -71,12 +81,25 @@ describe('validateFlight: individual rules', () => {
     'AAL 12',
     'ba2490a',
     'UA 1',
+    'DL 0001',
+    'B6 10',
   ])('accepts flight number %j', (flightNumber) =>
     expect(withField('flightNumber', flightNumber)).toEqual([]),
   );
-  it.each(['1234', '1234A', 'DELTA 12', 'D 12', 'DL 12345', 'DL', 'DL-123', ''])(
-    'rejects flight number %j',
-    (flightNumber) => expect(withField('flightNumber', flightNumber)).toEqual(['flightNumber']),
+  it.each([
+    '1234',
+    '1234A',
+    'DELTA 12',
+    'D 12',
+    'DL 12345',
+    'DL',
+    'DL-123',
+    'DL0000',
+    'B6 0',
+    'DL0A',
+    '',
+  ])('rejects flight number %j', (flightNumber) =>
+    expect(withField('flightNumber', flightNumber)).toEqual(['flightNumber']),
   );
 
   it.each(['00:00', '09:05', '14:30', '23:59'])('accepts time %j', (arrivalTime) => {

@@ -9,19 +9,21 @@ real MRG submission.
 
 ## How it works
 
-1. **A tester creates a link.** At `/tester` they sign in and press **Generate Magic Link**. The
+1. **A tester creates a link.** At `/tester` they sign in and press **Create magic link**. The
    server picks a random open test reservation and returns a link for it.
 2. **The guest opens it** (`/invite#<token>`). The page removes the token from the address bar,
    keeps it only in memory and asks the server to check it. A refresh needs the link again.
 3. **The guest submits the form.** The server checks the link again, validates the details with the
-   same rules as the form ([shared/flight.ts](shared/flight.ts)) and sends them to MRG. The link is
-   marked used only when MRG confirms; after a failure the guest can try again.
+   same rules as the form ([shared/flight-validation.ts](shared/flight-validation.ts)) and sends
+   them to MRG. The link is marked used only when MRG confirms; after a failure the guest can try
+   again.
 
 While details are being sent, a second copy of the same link is refused, so a double submission
 reaches MRG once. Each link can be sent 20 times in total, so a failing link can't flood MRG.
 
 MRG can take over 10 seconds to start after a quiet spell, so opening a working link wakes it, and
-our own server, while the guest fills in the form.
+our own server, while the guest fills in the form. Each running copy of the server (at most 5) wakes
+MRG at most once every 5 minutes, however many times links are opened.
 
 A link works for 7 days, until details are sent with it. Only the token's hash is stored.
 Otherwise the guest sees why it can't be used: `invalid`, `used`, `expired`, `replaced` (a newer
@@ -34,12 +36,28 @@ link was issued) or `closed` (reservation not eligible, or arrival date passed).
 | Other `4xx`, or never connected | `not-sent`     | Stays valid |
 | Anything else (5xx, timeout, …) | `problem`      | Stays valid |
 
-The tester page is not the security boundary; `POST /api/magic-link` is. It needs a Firebase ID
-token (401 otherwise) for a user ID listed in `TESTER_UIDS` (403 otherwise), and creates at most
-50 links across `TEST_RESERVATIONS`. Listing new test reservations starts the count again.
+Only accounts whose user ID is listed in `TESTER_UIDS` can create links, and the server checks
+that, not the page. It creates at most 500 links across `TEST_RESERVATIONS`. Listing new test
+reservations starts the count again.
 
 Every submission made with a generated link is a **real submission to MRG**, so please don't enter
 personal information.
+
+### Architecture
+
+An Angular app on Firebase Hosting, and three Cloud Functions behind Hosting rewrites:
+
+| Function            | Path              | What it does                                  |
+| ------------------- | ----------------- | --------------------------------------------- |
+| `checkInvitation`   | `/api/invitation` | Says what a link can do, and the guest's name |
+| `generateMagicLink` | `/api/magic-link` | Creates a link for a signed-in tester         |
+| `submitFlight`      | `/api/flight`     | Checks flight details and sends them to MRG   |
+
+Data is in Firestore. Only the functions can read or write it; the rules refuse everyone else.
+
+- `reservations/{reservationId}`: `name`, `userId`, `email`, `arrivalDate`, `eligible`
+- `invitations/{tokenHash}`: `reservationId`, `expiresAt`, `status` (`active`, `used` or
+  `replaced`), and once details are sent with it, `attempts` and `sendingUntil`
 
 ### Airline and flight number
 
@@ -82,9 +100,8 @@ What this means for this app:
   and again on the server, because the endpoint won't.
 - **The server always sends `Content-Type: application/json`,** so it never gets the empty
   "success" from step 1.
-- **`200 true` is only trusted for a full POST.** The only other request this app sends is an empty
-  GET when a guest opens a working link. It does nothing but wake the endpoint up, carries no token
-  or guest details, and its reply is ignored.
+- **`200 true` is only trusted for a full POST.** The only other request this app sends is the empty
+  wake-up GET. It carries no token or guest details, and its reply is ignored.
 
 Other observations: every path under `/flightInfoChallenge/…` reaches the same function, and no
 other function, test endpoint, dry-run flag or debug header was found. Field names are
@@ -130,7 +147,7 @@ approval.
 
    ```
    APP_URL=<site's https address>
-   CANDIDATE_NAME=Test Candidate
+   CANDIDATE_NAME=<your name, as MRG should see it>
    TEST_RESERVATIONS=test-1,test-2
    TESTER_UIDS=<tester user ID>
    ```
@@ -152,7 +169,8 @@ emulator, so sign in to the local tester page on port 4300, not 5200.
 ## Issuing invitations
 
 An operator tool that creates or updates a reservation and prints one link for it, replacing any
-link for that reservation that still works. It's a dry run unless you add `--write`.
+link for that reservation that still works. `--project` is required, and it's a dry run unless you
+add `--write`.
 
 ```sh
 # From the functions folder, after npm run build
@@ -167,9 +185,9 @@ Run it with `node`, as above: on Windows, `npm run issue` mangles names with spa
 
 - `--name`, `--email` and `--arrival` go together. Also: `--not-eligible` and `--user <id>`
   (default `user-<reservation>`).
-- A `demo-` project always uses the emulator. A real project needs `APP_URL` in its `.env` file
-  and `gcloud auth application-default login`, and is refused while `FIRESTORE_EMULATOR_HOST` is
-  set.
+- A `demo-` project always uses the emulator. A real project needs an https `APP_URL` in its `.env`
+  file and `gcloud auth application-default login`, and is refused while `FIRESTORE_EMULATOR_HOST`
+  is set.
 - Don't use it on a test reservation while testers hold links for it.
 - The link works like a password: send it privately, and only to its guest.
 
@@ -188,6 +206,6 @@ Auth and Hosting rewrites are stand-ins there, and were checked by hand against 
 Deliberate for a demo.
 
 - **No email delivery.** Links come from the tester page, `seed` and the issue script.
-- **The 50-link cap is approximate** under simultaneous requests.
+- **The 500-link cap is approximate** under simultaneous requests.
 - **After a `problem` outcome** the details may have arrived, so a retry could send them twice.
 - **The emulator doesn't check ID-token signatures.** In production, `verifyIdToken` does.

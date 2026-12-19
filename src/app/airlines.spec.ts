@@ -1,4 +1,4 @@
-import { flightProblem } from '../../shared/flight';
+import { flightProblem } from '../../shared/flight-validation';
 import { airlinesMatching, codeMismatch, COMMON_AIRLINES } from './airlines';
 
 describe('COMMON_AIRLINES', () => {

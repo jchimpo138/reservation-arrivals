@@ -1,5 +1,5 @@
 import { logger } from 'firebase-functions';
-import type { FlightInfoPayload } from '../../shared/flight';
+import type { FlightInfoPayload } from '../../shared/flight-validation';
 
 export const MRG_URL = 'https://us-central1-crm-sdk.cloudfunctions.net/flightInfoChallenge';
 

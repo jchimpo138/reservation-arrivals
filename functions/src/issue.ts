@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { parseArgs, parseEnv } from 'node:util';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { arrivalDates, isRealDay } from '../../shared/flight-validation';
 import { newInvitation, type Reservation } from './invitations';
 
 const USAGE =
@@ -46,11 +47,7 @@ export function parseIssueArgs(args: string[], now = Date.now()): IssueRequest {
   }
 
   const givesDetails =
-    name !== undefined ||
-    email !== undefined ||
-    arrival !== undefined ||
-    user !== undefined ||
-    values['not-eligible'];
+    [name, email, arrival, user].some((value) => value !== undefined) || values['not-eligible'];
   if (!givesDetails) return { project, reservationId: reservation, write };
 
   const guestName = name?.trim() ?? '';
@@ -60,15 +57,11 @@ export function parseIssueArgs(args: string[], now = Date.now()): IssueRequest {
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new Error('--email must be an email address.');
   }
-  const isRealDate =
-    !!arrival &&
-    /^\d{4}-\d{2}-\d{2}$/.test(arrival) &&
-    !isNaN(Date.parse(arrival)) &&
-    new Date(arrival).toISOString().startsWith(arrival);
-  if (!isRealDate) throw new Error('--arrival must be a real date written as YYYY-MM-DD.');
-  if (arrival < new Date(now).toISOString().slice(0, 10)) {
-    throw new Error('--arrival has already passed.');
+  if (!arrival || !isRealDay(arrival)) {
+    throw new Error('--arrival must be a real date written as YYYY-MM-DD.');
   }
+  // The rule that closes links, so a link issued here isn't closed already.
+  if (arrival < arrivalDates(now).min) throw new Error('--arrival has already passed.');
   const userId = user ?? `user-${reservation}`;
   if (!ID.test(userId)) throw new Error('--user: up to 64 letters, digits, - or _.');
 

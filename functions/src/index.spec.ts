@@ -234,6 +234,21 @@ describe('submitFlight', () => {
     expect(fake.wakeMrg, 'never without a working link').toHaveBeenCalledOnce();
   });
 
+  it('wakes MRG up at most once every 5 minutes, however often it is asked', async () => {
+    givenLink();
+    const start = Date.now() + 60 * 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const ask = () => post(submitFlight, { token: TOKEN });
+    const replies = await Promise.all(Array.from({ length: 20 }, ask));
+    expect(replies.every((reply) => reply.status === 204)).toBe(true);
+    clock.mockReturnValue(start + 5 * 60_000 - 1);
+    await ask();
+    expect(fake.wakeMrg).toHaveBeenCalledOnce();
+    clock.mockReturnValue(start + 5 * 60_000);
+    await ask();
+    expect(fake.wakeMrg).toHaveBeenCalledTimes(2);
+  });
+
   it('refuses a flight with any other field, and never calls MRG', async () => {
     givenLink();
     const flight = { ...FLIGHT, reservationId: 'res-2' };
@@ -509,13 +524,13 @@ describe('generateMagicLink', () => {
     expect(invitations()).toHaveLength(0);
   });
 
-  it('stops at 50 invitations in total for the test reservations, used or not', async () => {
-    givenInvitations(30, 'test-1');
-    givenInvitations(19, 'test-2');
+  it('stops at 500 invitations in total for the test reservations, used or not', async () => {
+    givenInvitations(300, 'test-1');
+    givenInvitations(199, 'test-2');
     givenInvitations(10, 'res-1'); // not a test reservation, so not counted
     expect((await generate(TESTER)).data).toHaveProperty('link');
     expect(await generate(TESTER)).toEqual({ status: 200, data: { state: 'unavailable' } });
-    expect(invitations()).toHaveLength(60);
+    expect(invitations()).toHaveLength(510);
   });
 
   it('never logs the link or its token', async () => {

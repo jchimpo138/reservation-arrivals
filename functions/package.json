@@ -7,7 +7,6 @@
   },
   "scripts": {
     "build": "tsc",
-    "build:watch": "tsc --watch",
     "seed": "tsc && node lib/functions/src/seed.js",
     "test": "vitest run",
     "issue": "tsc && node lib/functions/src/issue.js"

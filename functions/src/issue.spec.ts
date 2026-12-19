@@ -36,6 +36,16 @@ describe('parseIssueArgs', () => {
     expect(details).toMatchObject({ eligible: false, userId: 'u-9', arrivalDate: '2026-12-18' });
   });
 
+  it('takes an arrival date until that day is over everywhere, as links do', () => {
+    const at = (time: string) => () =>
+      parseIssueArgs(
+        `${BASE} ${GUEST} --email g@x.io --arrival 2026-12-18`.split(' '),
+        Date.parse(time),
+      );
+    expect(at('2026-12-19T11:59:00Z')).not.toThrow();
+    expect(at('2026-12-19T12:00:00Z')).toThrow(/passed/);
+  });
+
   it.each([
     ['no project', '--reservation res-2001', /--project/],
     ['no reservation', '--project p', /--reservation/],

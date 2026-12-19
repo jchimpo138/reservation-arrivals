@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { logger } from 'firebase-functions';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { FlightInfoPayload } from '../../shared/flight';
+import type { FlightInfoPayload } from '../../shared/flight-validation';
 import { MRG_URL, outcomeOf, sendToMrg, wakeMrg } from './mrg';
 
 describe('outcomeOf', () => {

@@ -57,14 +57,15 @@ export function flightProblem(field: FlightField, input: unknown, now = Date.now
   const isText = typeof value === 'string';
   switch (field) {
     case 'airline':
-      if (!isText || value.length < 2) return 'Enter the airline';
+      if (!isText || value.length < 2 || !/\p{L}/u.test(value)) return 'Enter the airline';
       if (value.length > 60) return 'Use 60 characters or fewer for the airline';
-      return /\p{Cc}/u.test(value) ? 'Use only letters, numbers and symbols' : null;
+      // Control characters, and invisible ones such as a zero-width space.
+      return /[\p{Cc}\p{Cf}]/u.test(value) ? 'Use only letters, numbers and symbols' : null;
     case 'flightNumber':
       if (!isText || !value) return 'Enter the flight number';
-      // Airline code (2 characters, like DL, B6 or 9W, or 3 letters), then 1-4 digits. A 2-character
-      // code needs a letter, or a plain "1234" would pass as airline 12, flight 34.
-      return /^([A-Z]{2,3}|[A-Z]\d|\d[A-Z])\d{1,4}[A-Z]?$/.test(value)
+      // Airline code (2 characters, like DL, B6 or 9W, or 3 letters), then 1-4 digits, not all 0. A
+      // 2-character code needs a letter, or a plain "1234" would pass as airline 12, flight 34.
+      return /^([A-Z]{2,3}|[A-Z]\d|\d[A-Z])(?!0+[A-Z]?$)\d{1,4}[A-Z]?$/.test(value)
         ? null
         : 'Enter a flight number like BA117, DL89 or DL2549';
     case 'arrivalDate': {
@@ -120,7 +121,7 @@ export function validateFlight(
 }
 
 /** Rejects dates that don't exist, such as February 30. */
-function isRealDay(value: string): boolean {
+export function isRealDay(value: string): boolean {
   const time = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : NaN;
   return !Number.isNaN(time) && toDay(time) === value;
 }

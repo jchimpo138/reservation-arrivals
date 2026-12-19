@@ -5,7 +5,7 @@ import { logger } from 'firebase-functions';
 import { defineSecret, defineString } from 'firebase-functions/params';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { onRequest, type Request } from 'firebase-functions/v2/https';
-import { validateFlight } from '../../shared/flight';
+import { validateFlight } from '../../shared/flight-validation';
 import {
   claimSend,
   hashToken,
@@ -33,7 +33,7 @@ const flightApiToken = defineSecret('FLIGHT_API_TOKEN');
 /** Seeded test reservations testers can get magic links for, e.g. `test-1,test-2`. Empty: none. */
 const testReservations = defineString('TEST_RESERVATIONS', { default: '' });
 /** The most test invitations ever created across TEST_RESERVATIONS; after that, none are available. */
-const MAX_TEST_INVITATIONS = 50;
+const MAX_TEST_INVITATIONS = 500;
 /** Firebase Auth user IDs allowed to create magic links, e.g. `tester-1`. Empty: nobody. */
 const testerUids = defineString('TESTER_UIDS', { default: '' });
 
@@ -145,6 +145,11 @@ function claim(ref: DocumentReference) {
   });
 }
 
+/** How long to leave MRG alone after waking it, whichever link asks, so links can't flood it. */
+const WAKE_EVERY_MS = 5 * 60_000;
+/** Kept in memory, so each running copy of submitFlight (at most 5) has its own. */
+let lastWake = 0;
+
 /**
  * POST /api/flight {token, flight}
  * Checks the link again, validates the details, claims the link, forwards the details to MRG and
@@ -152,8 +157,8 @@ function claim(ref: DocumentReference) {
  * details; after any other outcome it stays active, so the guest can try again. A copy sent at the
  * same moment gets 409, and a link that has been tried MAX_ATTEMPTS times gets 429.
  *
- * With a working link but no flight, it only wakes MRG up. The page asks for this when the form
- * opens, which also starts this function.
+ * With a working link but no flight, it only wakes MRG up, at most once per WAKE_EVERY_MS. The page
+ * asks for this when the form opens, which also starts this function.
  */
 export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req, res) => {
   if (req.method !== 'POST') {
@@ -168,7 +173,10 @@ export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req,
 
   const { flight } = req.body as { flight?: unknown };
   if (flight === undefined) {
-    await wakeMrg();
+    if (Date.now() - lastWake >= WAKE_EVERY_MS) {
+      lastWake = Date.now();
+      await wakeMrg();
+    }
     res.status(204).end();
     return;
   }

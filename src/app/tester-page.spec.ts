@@ -48,7 +48,7 @@ describe('TesterPage', () => {
   it('shows only the sign-in form when signed out', async () => {
     const { page } = await open(null);
     expect(page.querySelector('#password')).not.toBeNull();
-    expect(page.textContent).not.toContain('Generate Magic Link');
+    expect(page.querySelector('.main')).toBeNull();
   });
 
   it.each(['auth/wrong-password', 'auth/user-not-found', 'auth/invalid-credential'])(
@@ -63,7 +63,21 @@ describe('TesterPage', () => {
     },
   );
 
-  it('creates a link with the tester’s sign-in and shows it', async () => {
+  it('shows and hides the typed password, and hides it again when signing in', async () => {
+    firebase.signIn.mockRejectedValue({ code: 'auth/wrong-password' });
+    const { page, press } = await open(null);
+    const type = () => page.querySelector<HTMLInputElement>('#password')!.type;
+    expect(type()).toBe('password');
+    await press('.password button');
+    expect(type()).toBe('text');
+    await press('.password button');
+    expect(type()).toBe('password');
+    await press('.password button');
+    await press('button[type="submit"]');
+    expect(type()).toBe('password');
+  });
+
+  it('creates a link with the tester’s sign-in, to open or copy', async () => {
     server.mockResolvedValue(new Response('{"link":"https://example.test/invite#abc"}'));
     const { page, press } = await open({ email: 'tester@example.test' });
     await press('button.main');
@@ -71,9 +85,18 @@ describe('TesterPage', () => {
       method: 'POST',
       headers: { Authorization: 'Bearer id-token' },
     });
-    expect(page.querySelector<HTMLInputElement>('#link')?.value).toBe(
+    expect(page.querySelector<HTMLAnchorElement>('a.main')?.href).toBe(
       'https://example.test/invite#abc',
     );
+
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error());
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await press('.actions button');
+    expect(writeText).toHaveBeenCalledWith('https://example.test/invite#abc');
+    expect(page.querySelector('[role="status"]')?.textContent).toBe('Copied');
+    await press('.actions button');
+    expect(page.querySelector('[role="status"]')?.textContent).toContain("Couldn't copy");
+    expect(page.querySelector('a.main'), 'the link is still there').not.toBeNull();
   });
 
   it.each([
@@ -86,6 +109,7 @@ describe('TesterPage', () => {
     const { page, press } = await open({ email: 'tester@example.test' });
     await press('button.main');
     expect(page.querySelector('[role="alert"]')?.textContent).toContain(message);
-    expect(page.querySelector('#link')).toBeNull();
+    expect(page.querySelector('a.main')).toBeNull();
+    expect(page.querySelector('button.main'), 'can try again').not.toBeNull();
   });
 });

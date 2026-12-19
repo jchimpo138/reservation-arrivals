@@ -155,7 +155,8 @@ textarea {
   font-weight: 700;
 }
 
-button {
+button,
+.button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -168,6 +169,7 @@ button {
   background: #fff;
   color: var(--green-dark);
   font-weight: 700;
+  text-decoration: none;
   cursor: pointer;
 
   &:hover {
