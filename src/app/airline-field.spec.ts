@@ -16,8 +16,10 @@ describe('AirlineField', () => {
       await fixture.whenStable();
     };
     /** Presses a key, and says whether the form would still act on it. */
-    const press = async (key: string) => {
-      const goesOn = box.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }));
+    const press = async (key: string, shiftKey = false) => {
+      const goesOn = box.dispatchEvent(
+        new KeyboardEvent('keydown', { key, shiftKey, cancelable: true }),
+      );
       await fixture.whenStable();
       return goesOn;
     };
@@ -55,25 +57,48 @@ describe('AirlineField', () => {
     expect(names()).toEqual([]);
   });
 
-  it('never replaces what the guest typed unless they pick something', async () => {
-    const { control, box, type, press, names } = await open();
-    await type('Air');
-    expect(await press('Enter'), 'Enter sends the form').toBe(true);
-    box.dispatchEvent(new Event('blur'));
-    expect(control.value).toBe('Air');
+  it('highlights the top suggestion, and Tab fills it in and moves on', async () => {
+    const { control, type, press, names, active } = await open();
+    await type('air');
+    expect(names()).toEqual(['Air Canada', 'Air France']);
+    expect(active()).toBe('Air Canada');
+    expect(await press('Tab'), 'moves to the next box').toBe(true);
+    expect(control.value).toBe('Air Canada');
+    expect(names()).toEqual([]);
+
+    await type('air');
+    await press('ArrowDown');
+    await press('Tab');
+    expect(control.value).toBe('Air France');
+  });
+
+  it('keeps what the guest typed when they pick nothing', async () => {
+    const { control, box, type, press } = await open();
     await type('Banana Air');
     await press('ArrowDown');
-    await press('Enter');
+    await press('Tab');
+    expect(await press('Enter'), 'Enter sends the form').toBe(true);
     expect(control.value).toBe('Banana Air');
-    expect(names()).toEqual([]);
+
+    await type('Air');
+    await press('Tab', true);
+    expect(control.value, 'going back').toBe('Air');
+    await press('Escape');
+    await press('Tab');
+    expect(control.value, 'list closed').toBe('Air');
+    await type('Air');
+    box.dispatchEvent(new Event('blur'));
+    expect(control.value, 'clicked away').toBe('Air');
   });
 
   it('works with only a keyboard', async () => {
     const { control, type, press, names, active } = await open();
     await type('al');
     expect(names()).toEqual(['Alaska Airlines', 'Allegiant Air', 'All Nippon Airways']);
-    await press('ArrowDown');
     expect(active()).toBe('Alaska Airlines');
+    await press('ArrowDown');
+    expect(active()).toBe('Allegiant Air');
+    await press('ArrowUp');
     await press('ArrowUp');
     expect(active(), 'wraps around').toBe('All Nippon Airways');
     expect(await press('Enter'), 'picks instead of sending').toBe(false);

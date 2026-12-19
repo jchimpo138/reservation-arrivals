@@ -34,6 +34,7 @@ describe('InvitePage', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     history.replaceState(null, '', '/invite');
+    sessionStorage.clear();
   });
 
   it('checks the link, removes it from the address bar and welcomes the guest', async () => {
@@ -52,7 +53,40 @@ describe('InvitePage', () => {
   it('asks for a link, without calling the server, when there is none', async () => {
     await open('/invite');
     expect(host.textContent).toContain('Open your invitation link');
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/tester');
     expect(server).not.toHaveBeenCalled();
+  });
+
+  it('brings the form back when the page is reloaded, using the latest link', async () => {
+    reply({ state: 'ok', name: 'Jordan Rivera' });
+    await open('/invite#first-token');
+    host.remove();
+    await open('/invite#latest-token');
+    host.remove();
+    server.mockClear();
+
+    await open('/invite');
+    expect(JSON.parse(server.mock.calls[0][1]!.body as string)).toEqual({ token: 'latest-token' });
+    expect(host.querySelector('form')).not.toBeNull();
+  });
+
+  it('still opens a link when the browser blocks storage', async () => {
+    const blocked = () => {
+      throw new DOMException('blocked', 'SecurityError');
+    };
+    vi.stubGlobal('sessionStorage', {
+      setItem: blocked,
+      getItem: blocked,
+      removeItem: blocked,
+      clear: () => undefined,
+    });
+    reply({ state: 'ok', name: 'Jordan Rivera' });
+    await open('/invite#the-token');
+    expect(host.querySelector('form')).not.toBeNull();
+    host.remove();
+
+    await open('/invite');
+    expect(host.textContent).toContain('Open your invitation link');
   });
 
   it.each([
@@ -68,6 +102,30 @@ describe('InvitePage', () => {
     expect(document.activeElement?.textContent).toContain(heading);
     expect(host.querySelector('form')).toBeNull();
     expect(server, 'nothing to wake up').toHaveBeenCalledOnce();
+  });
+
+  it('swaps the welcome for the confirmation once the details are sent', async () => {
+    reply({ state: 'ok', name: 'Jordan Rivera' });
+    const { settle } = await open('/invite#the-token');
+    const values = {
+      airline: 'Delta',
+      flightNumber: 'DL1234',
+      arrivalDate: new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10),
+      arrivalTime: '14:30',
+      numOfGuests: '2',
+    };
+    for (const [id, value] of Object.entries(values)) {
+      const field = host.querySelector<HTMLInputElement>(`#${id}`)!;
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+    }
+    reply({ outcome: 'sent' });
+    host.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await settle();
+    expect([...host.querySelectorAll('h2')].map((h2) => h2.textContent)).toEqual([
+      'You’re all set!',
+    ]);
+    expect(host.querySelector('.summary')!.textContent).toContain('Jordan Rivera');
   });
 
   it('can try again when the check fails', async () => {

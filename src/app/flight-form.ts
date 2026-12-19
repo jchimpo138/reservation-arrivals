@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import { Component, inject, Injector, input, output, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import {
@@ -10,7 +11,15 @@ import {
   type FlightInfoPayload,
 } from '../../shared/flight-validation';
 import { AirlineField } from './airline-field';
-import { codeMismatch } from './airlines';
+import {
+  airlineNamed,
+  codeMismatch,
+  codeOf,
+  hasNoNumber,
+  settleCode,
+  shortName,
+  type Airline,
+} from './airlines';
 import { Confetti } from './confetti';
 import { focusOn } from './focus-on';
 import type { LinkState } from './invite-page';
@@ -24,10 +33,9 @@ const FAILURE_TEXT: Record<Failure, string> = {
   'not-sent':
     'Your flight details were not sent. You’re not done yet. Your resort doesn’t have these details. Please try again.',
   sending: 'Your flight details are already being sent. Please wait a minute, then try again.',
-  limit:
-    'Your flight details were not sent, because this link has been tried too many times. Please contact your reservation agent for a new link.',
+  limit: 'This link has been tried too many times. Please contact your reservation agent.',
   problem:
-    'There was a problem sending your flight details. You’re not done yet. Please try again.',
+    'There was a problem, and we can’t tell whether your flight details arrived. Please try again.',
 };
 
 /** Where the guest is with sending their details. */
@@ -49,15 +57,17 @@ const control = <T>(field: FlightField, value: T) =>
   });
 
 @Component({
-  selector: 'app-flight-page',
-  imports: [AirlineField, Confetti, ReactiveFormsModule],
+  selector: 'app-flight-form',
+  imports: [AirlineField, Confetti, DatePipe, ReactiveFormsModule],
   host: { '(window:beforeunload)': 'warnIfUnsent($event)' },
   template: `
     @let now = status();
     @if (now.step === 'sent') {
       @let flight = now.flight;
+      <!-- UTC in and out, so the browser's own time zone never changes what the guest typed. -->
+      @let arrival = flight.arrivalDate + 'T' + flight.arrivalTime + 'Z';
       <app-confetti />
-      <h2>Congratulations! You’re all set!</h2>
+      <h2>You’re all set!</h2>
       <p class="notice success" role="status">
         We have your flight details. All that’s left is to pack and enjoy your trip!
       </p>
@@ -68,15 +78,17 @@ const control = <T>(field: FlightField, value: T) =>
         </p>
       }
       <dl class="summary">
+        <dt>Name</dt>
+        <dd>{{ name() }}</dd>
         <dt>Arrival date</dt>
-        <dd>{{ flight.arrivalDate }}</dd>
+        <dd>{{ arrival | date: 'EEE, MMM d, y' : 'UTC' }}</dd>
         <dt>Arrival time</dt>
-        <dd>{{ flight.arrivalTime }}</dd>
+        <dd>{{ arrival | date: 'shortTime' : 'UTC' }}</dd>
         <dt>Airline</dt>
         <dd>{{ flight.airline }}</dd>
         <dt>Flight number</dt>
         <dd>{{ flight.flightNumber }}</dd>
-        <dt>Number of guests</dt>
+        <dt>Guests</dt>
         <dd>{{ flight.numOfGuests }}</dd>
         @if (flight.comments) {
           <dt>Comments</dt>
@@ -84,54 +96,71 @@ const control = <T>(field: FlightField, value: T) =>
         }
       </dl>
     } @else {
-      <p>Tell us about your flight so your resort can get ready to welcome you.</p>
+      <p>Please enter your upcoming flight details.</p>
       @if (now.step === 'failed') {
         <p class="notice error" role="alert">{{ failureText[now.reason] }}</p>
       }
-      <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+      <form [formGroup]="form" (ngSubmit)="submit()" (focusout)="settleFlightNumber()" novalidate>
         <label for="airline">Airline</label>
         <app-airline-field [control]="form.controls.airline" [invalid]="!!problem('airline')" />
-        <p class="field-error" id="airline-error">{{ problem('airline') }}</p>
+        <div class="help">
+          <p class="hint" id="airline-hint">Not in the list? Type the full name.</p>
+          <p class="field-error" id="airline-error">{{ problem('airline') }}</p>
+        </div>
 
         <label for="flightNumber">Flight number</label>
         <input
+          #flightNumber
           id="flightNumber"
+          (focus)="typeAfterCode(flightNumber)"
           formControlName="flightNumber"
           autocomplete="off"
           [attr.aria-invalid]="!!problem('flightNumber')"
           aria-describedby="flightNumber-hint flightNumber-error"
         />
-        <p class="hint" id="flightNumber-hint">For example, BA117, DL89 or DL2549</p>
-        <p class="hint" role="status">
-          <strong>{{ mismatch() }}</strong>
-        </p>
-        <p class="field-error" id="flightNumber-error">{{ problem('flightNumber') }}</p>
+        <div class="help flight-note">
+          <p class="hint" id="flightNumber-hint">
+            @if (airlineWithCode(); as airline) {
+              {{ shortName(airline) }} usually uses {{ airline.iata }}. Edit if needed.
+            } @else {
+              For example, BA117, DL89 or DL2549
+            }
+          </p>
+          <p class="heads-up" role="status">{{ mismatch() }}</p>
+          <p class="field-error" id="flightNumber-error">{{ problem('flightNumber') }}</p>
+        </div>
 
-        <label for="arrivalDate">Arrival date</label>
-        <!-- No min: Firefox would fill its calendar with gray blocks. Past dates get an error. -->
-        <input
-          id="arrivalDate"
-          type="date"
-          [max]="lastDate"
-          formControlName="arrivalDate"
-          [attr.aria-invalid]="!!problem('arrivalDate')"
-          aria-describedby="arrival-hint arrivalDate-error"
-        />
-        <p class="field-error" id="arrivalDate-error">{{ problem('arrivalDate') }}</p>
-
-        <label for="arrivalTime">Arrival time</label>
-        <input
-          id="arrivalTime"
-          type="time"
-          formControlName="arrivalTime"
-          [attr.aria-invalid]="!!problem('arrivalTime')"
-          aria-describedby="arrival-hint arrivalTime-error"
-        />
-        <p class="hint" id="arrival-hint">
-          Enter the local arrival date and time printed on your itinerary—not your departure time.
-          For an overnight flight, use the day you land.
-        </p>
-        <p class="field-error" id="arrivalTime-error">{{ problem('arrivalTime') }}</p>
+        <div class="pair">
+          <div>
+            <label for="arrivalDate">Arrival date</label>
+            <!-- No min: Firefox would fill its calendar with gray blocks. Past dates get an error. -->
+            <input
+              id="arrivalDate"
+              type="date"
+              [max]="lastDate"
+              formControlName="arrivalDate"
+              [attr.aria-invalid]="!!problem('arrivalDate')"
+              aria-describedby="arrival-hint arrivalDate-error"
+            />
+          </div>
+          <div>
+            <label for="arrivalTime">Arrival time</label>
+            <input
+              id="arrivalTime"
+              type="time"
+              formControlName="arrivalTime"
+              [attr.aria-invalid]="!!problem('arrivalTime')"
+              aria-describedby="arrival-hint arrivalTime-error"
+            />
+          </div>
+        </div>
+        <div class="help">
+          <p class="hint" id="arrival-hint">Use the local date and time when you land.</p>
+          <div class="halves">
+            <p class="field-error" id="arrivalDate-error">{{ problem('arrivalDate') }}</p>
+            <p class="field-error" id="arrivalTime-error">{{ problem('arrivalTime') }}</p>
+          </div>
+        </div>
 
         <label for="numOfGuests">Number of guests</label>
         <input
@@ -143,8 +172,10 @@ const control = <T>(field: FlightField, value: T) =>
           [attr.aria-invalid]="!!problem('numOfGuests')"
           aria-describedby="numOfGuests-hint numOfGuests-error"
         />
-        <p class="hint" id="numOfGuests-hint">Include yourself</p>
-        <p class="field-error" id="numOfGuests-error">{{ problem('numOfGuests') }}</p>
+        <div class="help">
+          <p class="hint" id="numOfGuests-hint">Include yourself</p>
+          <p class="field-error" id="numOfGuests-error">{{ problem('numOfGuests') }}</p>
+        </div>
 
         <label for="comments">Comments (optional)</label>
         <textarea
@@ -154,11 +185,13 @@ const control = <T>(field: FlightField, value: T) =>
           [attr.aria-invalid]="!!problem('comments')"
           aria-describedby="comments-hint comments-error"
         ></textarea>
-        <p class="hint" id="comments-hint">
-          We’ll pass this along, but can’t guarantee special requests. Please don’t include personal
-          information.
-        </p>
-        <p class="field-error" id="comments-error">{{ problem('comments') }}</p>
+        <div class="help">
+          <p class="hint" id="comments-hint">
+            We’ll pass this along, but can’t guarantee special requests. Please don’t include
+            personal information.
+          </p>
+          <p class="field-error" id="comments-error">{{ problem('comments') }}</p>
+        </div>
 
         <!-- Looks disabled until every field is valid, but pressing it still shows what's missing. -->
         <button type="submit" [attr.aria-disabled]="now.step === 'sending' || form.invalid">
@@ -168,14 +201,19 @@ const control = <T>(field: FlightField, value: T) =>
     }
   `,
 })
-export class FlightPage {
+export class FlightForm {
   /** The invitation token, sent with the details so the server can check the link again. */
   readonly token = input.required<string>();
+  /** The guest's name from the reservation, shown on the confirmation. */
+  readonly name = input.required<string>();
   /** The link can no longer be used (for example it expired while the form was open). */
   readonly linkRejected = output<LinkState>();
+  /** The details were sent, and the confirmation is showing. */
+  readonly sent = output();
 
   private readonly injector = inject(Injector);
   protected readonly maxGuests = MAX_GUESTS;
+  protected readonly shortName = shortName;
   protected readonly lastDate = arrivalDates().max;
   protected readonly failureText = FAILURE_TEXT;
 
@@ -190,7 +228,37 @@ export class FlightPage {
 
   protected readonly status = signal<Status>({ step: 'editing' });
 
-  /** Has the browser ask before leaving, because typed details and the link would both be lost. */
+  constructor() {
+    const { airline, flightNumber } = this.form.controls;
+    // Fills in the airline's code, but never touches a flight number that has its digits.
+    airline.valueChanges.subscribe((name) => {
+      if (hasNoNumber(flightNumber.value)) flightNumber.setValue(codeOf(name));
+    });
+  }
+
+  /** The airline, if it's a listed one and the flight number starts with its usual code. */
+  protected airlineWithCode(): Airline | undefined {
+    const airline = airlineNamed(this.form.controls.airline.value);
+    const flightNumber = this.form.controls.flightNumber.value.toUpperCase();
+    return airline && flightNumber.startsWith(airline.iata) ? airline : undefined;
+  }
+
+  /** Puts the cursor after a filled-in code. Arriving with Tab would select it, to be typed over. */
+  protected typeAfterCode(box: HTMLInputElement) {
+    if (!box.value || !hasNoNumber(box.value)) return;
+    const toEnd = () => box.setSelectionRange(box.value.length, box.value.length);
+    toEnd(); // At once, for the next key pressed after Tab.
+    setTimeout(toEnd); // Again once the browser has placed the cursor, as it does after a click.
+  }
+
+  /** Once the guest leaves any field, sorts out a number typed without its code, or with two. */
+  protected settleFlightNumber() {
+    const { airline, flightNumber } = this.form.controls;
+    const settled = settleCode(flightNumber.value, codeOf(airline.value));
+    if (settled !== flightNumber.value) flightNumber.setValue(settled);
+  }
+
+  /** Has the browser ask before leaving, because typed details would be lost. */
   protected warnIfUnsent(event: Event) {
     const typed = Object.values(this.form.getRawValue()).some((value) => value);
     if (typed && this.status().step !== 'sent') event.preventDefault();
@@ -213,6 +281,7 @@ export class FlightPage {
   protected async submit() {
     // The button still works while it looks disabled, so a second press can arrive.
     if (this.status().step === 'sending') return;
+    this.settleFlightNumber(); // Enter sends without leaving the field.
     // The same rules the server applies, checked again in case the day has changed since.
     const checked = validateFlight(this.form.getRawValue());
     if ('errors' in checked) {
@@ -239,7 +308,8 @@ export class FlightPage {
           flight: checked.flight,
           linkLeftOpen: data.linkClosed === false,
         });
-        focusOn('app-flight-page h2', this.injector);
+        this.sent.emit();
+        focusOn('app-flight-form h2', this.injector);
       } else if (data?.outcome && Object.hasOwn(FAILURE_TEXT, data.outcome)) {
         this.showFailure(data.outcome as Failure);
       }
@@ -253,7 +323,7 @@ export class FlightPage {
   private showFailure(reason: Failure) {
     this.status.set({ step: 'failed', reason });
     // The message is above the form, which on a phone is off screen from the button.
-    focusOn('app-flight-page .notice.error', this.injector);
+    focusOn('app-flight-form .notice.error', this.injector);
   }
 
   private showErrors(errors: FlightErrors) {

@@ -75,17 +75,53 @@ export function airlinesMatching(text: string): Airline[] {
   );
 }
 
+/** The common airline with this name, or one of its other names. */
+export const airlineNamed = (airline: string): Airline | undefined =>
+  COMMON_AIRLINES.find(({ name, aliases }) =>
+    [name, ...aliases].some((each) => key(each) === key(airline)),
+  );
+
+/** What to call an airline where space is short: Delta, KLM, or British Airways rather than BA. */
+export const shortName = ({ name, iata, aliases }: Airline): string =>
+  [name, ...aliases]
+    .filter((each) => each !== iata)
+    .reduce((shortest, each) => (each.length < shortest.length ? each : shortest));
+
+/** The code a common airline's flight numbers usually start with, or '' for any other airline. */
+export function codeOf(airline: string): string {
+  return airlineNamed(airline)?.iata ?? '';
+}
+
+/** Whether a flight number is still empty, or only an airline code with no number yet. */
+export function hasNoNumber(flightNumber: string): boolean {
+  return /^([A-Z][A-Z\d]|\d[A-Z])?$/i.test(flightNumber.trim());
+}
+
+/**
+ * Settles a flight number typed around the code the form filled in: adds the code to a bare number,
+ * and drops it when the guest typed a whole flight number after it (DLDL1234, or DLAF123).
+ */
+export function settleCode(flightNumber: string, code: string): string {
+  const typed = flightNumber.trim().toUpperCase();
+  if (!code) return flightNumber;
+  if (/^\d{1,4}[A-Z]?$/.test(typed)) return code + typed;
+  if (!typed.startsWith(code)) return flightNumber;
+  const rest = typed.slice(code.length).replace(/^[\s\p{Pd}]+/u, '');
+  const isWhole =
+    /^[A-Z]{2,3}[\s\p{Pd}]*\d/u.test(rest) ||
+    COMMON_AIRLINES.some(({ iata }) => /\d/.test(iata) && rest.startsWith(iata));
+  return isWhole ? rest : flightNumber;
+}
+
 /**
  * A heads-up when a common airline's flight number starts with another code, or '' when there is
  * nothing to say. It never stops the guest: a flight can be sold under a partner airline's code.
  */
 export function codeMismatch(airline: string, flightNumber: string): string {
-  const known = COMMON_AIRLINES.find(({ name, aliases }) =>
-    [name, ...aliases].some((each) => key(each) === key(airline)),
-  );
+  const known = airlineNamed(airline);
   // IATA codes can include a digit, like B6 or F9.
-  const code = /^[A-Z0-9]{2}(?=\s*\d)/.exec(flightNumber.trim().toUpperCase())?.[0];
+  const code = /^[A-Z0-9]{2}(?=[\s\p{Pd}]*\d)/u.exec(flightNumber.trim().toUpperCase())?.[0];
   return known && code && code !== known.iata && code !== known.alsoUses
-    ? `${known.name} flight numbers usually start with ${known.iata}. Is this one right?`
+    ? `${shortName(known)} usually uses ${known.iata}. Is this right?`
     : '';
 }

@@ -13,6 +13,7 @@ import { RouterOutlet } from '@angular/router';
         <router-outlet />
       </div>
     </main>
+    <footer>This is a demo, not a real travel or booking site.</footer>
   `,
 })
 export class App {}

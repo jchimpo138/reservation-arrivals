@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { FlightPage } from './flight-page';
+import { FlightForm } from './flight-form';
 
 const inDays = (days: number) =>
   new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -11,8 +11,8 @@ const DETAILS = {
   numOfGuests: '2',
 };
 
-describe('FlightPage', () => {
-  let fixture: ComponentFixture<FlightPage>;
+describe('FlightForm', () => {
+  let fixture: ComponentFixture<FlightForm>;
   let page: HTMLElement;
   const server = vi.fn<typeof fetch>();
   const reply = (body: unknown, status = 200) =>
@@ -38,11 +38,12 @@ describe('FlightPage', () => {
   beforeEach(async () => {
     server.mockReset();
     vi.stubGlobal('fetch', server);
-    fixture = TestBed.createComponent(FlightPage);
+    fixture = TestBed.createComponent(FlightForm);
     fixture.componentRef.setInput('token', 'the-token');
+    fixture.componentRef.setInput('name', 'Jordan Rivera');
     page = fixture.nativeElement;
     // The page finds what to focus by this name, as it is inside the app.
-    const host = document.createElement('app-flight-page');
+    const host = document.createElement('app-flight-form');
     document.body.append(host);
     host.append(page);
     await fixture.whenStable();
@@ -50,6 +51,7 @@ describe('FlightPage', () => {
 
   afterEach(() => {
     page.parentElement?.remove();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -68,6 +70,16 @@ describe('FlightPage', () => {
     expect(page.querySelector('form')).toBeNull();
     expect(document.activeElement?.textContent).toContain('You’re all set!');
     expect(page.textContent).not.toContain("couldn't be closed");
+  });
+
+  it('shows the arrival date and time the way people write them', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-01T12:00Z'));
+    reply({ outcome: 'sent' });
+    type({ ...DETAILS, arrivalDate: '2027-01-10' });
+    send();
+    await settle();
+    const shown = [...page.querySelectorAll('dd')].map((each) => each.textContent.trim());
+    expect(shown.slice(0, 3)).toEqual(['Jordan Rivera', 'Sun, Jan 10, 2027', '2:30\u202fPM']);
   });
 
   it('says so when the details were sent but the link is still open', async () => {
@@ -151,7 +163,7 @@ describe('FlightPage', () => {
 
     type({ flightNumber: 'ban' });
     await settle();
-    expect(error(), 'wrong').toBe('Enter a flight number like BA117, DL89 or DL2549');
+    expect(error(), 'wrong').toBe('Enter a flight number like DL2549');
 
     type({ flightNumber: 'ba 117' });
     await settle();
@@ -164,10 +176,43 @@ describe('FlightPage', () => {
     type({ ...DETAILS, flightNumber: 'AF1234' });
     field('flightNumber').dispatchEvent(new Event('blur'));
     await settle();
-    expect(page.querySelector('[role="status"]')?.textContent).toContain('usually start with DL');
+    expect(page.querySelector('[role="status"]')?.textContent).toContain(
+      'Delta usually uses DL. Is this right?',
+    );
     send();
     await settle();
     expect(server).toHaveBeenCalledOnce();
+  });
+
+  it('fills in the airline’s code, and never changes a flight number that has its digits', async () => {
+    const hint = () => page.querySelector('#flightNumber-hint')!.textContent;
+    type({ airline: 'Delta Air Lines' });
+    await settle();
+    expect(field('flightNumber').value).toBe('DL');
+    expect(hint()).toContain('Delta usually uses DL.');
+
+    type({ airline: 'United' });
+    expect(field('flightNumber').value, 'follows the airline').toBe('UA');
+    type({ airline: 'Banana Air' });
+    await settle();
+    expect(field('flightNumber').value, 'not in the list').toBe('');
+    expect(hint()).toContain('For example');
+
+    type({ airline: 'Delta', flightNumber: 'AF123' });
+    type({ airline: 'United' });
+    expect(field('flightNumber').value).toBe('AF123');
+  });
+
+  it('adds the code to a bare number when the guest leaves the field or sends', async () => {
+    reply({ outcome: 'sent' });
+    type({ ...DETAILS, flightNumber: '1234' });
+    field('flightNumber').dispatchEvent(new Event('focusout', { bubbles: true }));
+    expect(field('flightNumber').value).toBe('DL1234');
+
+    type({ flightNumber: 'DLDL1234' });
+    send();
+    await settle();
+    expect(JSON.parse(server.mock.calls[0][1]!.body as string).flight.flightNumber).toBe('DL1234');
   });
 
   it('keeps the button looking disabled until every field is valid', async () => {

@@ -26,6 +26,10 @@ describe('validateFlight: required fields', () => {
     });
   });
 
+  it.each(['DL-1234', 'dl–1234', 'DL - 1234'])('tidies flight number %j', (flightNumber) => {
+    expect(validateFlight({ ...valid, flightNumber }, NOW)).toEqual({ flight: valid });
+  });
+
   it.each([undefined, null, 'text', 42])('flags every required field for %s', (input) => {
     expect(problems(input)).toEqual([
       'airline',
@@ -93,7 +97,9 @@ describe('validateFlight: individual rules', () => {
     'D 12',
     'DL 12345',
     'DL',
-    'DL-123',
+    'D-12',
+    'DL-12-3',
+    'DL-',
     'DL0000',
     'B6 0',
     'DL0A',

@@ -32,15 +32,16 @@ export function arrivalDates(now = Date.now()): { min: string; max: string } {
   return { min: toDay(now - 12 * HOUR_MS), max: toDay(Date.UTC(year + 1, month - 1, day)) };
 }
 
-/** Removes stray spaces and settles on one way to write a flight number, such as DL1234. */
+/** Removes stray spaces and dashes, and settles on one way to write a flight number, such as DL1234. */
 function tidy(field: FlightField, value: unknown): unknown {
   if (typeof value !== 'string') return value ?? '';
   if (field === 'flightNumber') {
-    // Only the space after a full airline code, so "D 12" can't pass as airline D1.
+    // Only a space or dash after a full airline code, so "D 12" can't pass as airline D1. \p{Pd} is
+    // any dash, since phones can turn a hyphen into a longer one.
     return value
       .trim()
       .toUpperCase()
-      .replace(/^([A-Z\d]{2,3})\s+(?=\d)/, '$1');
+      .replace(/^([A-Z\d]{2,3})[\s\p{Pd}]+(?=\d)/u, '$1');
   }
   return field === 'airline' ? value.trim().replace(/\s+/g, ' ') : value.trim();
 }
@@ -67,15 +68,15 @@ export function flightProblem(field: FlightField, input: unknown, now = Date.now
       // 2-character code needs a letter, or a plain "1234" would pass as airline 12, flight 34.
       return /^([A-Z]{2,3}|[A-Z]\d|\d[A-Z])(?!0+[A-Z]?$)\d{1,4}[A-Z]?$/.test(value)
         ? null
-        : 'Enter a flight number like BA117, DL89 or DL2549';
+        : 'Enter a flight number like DL2549';
     case 'arrivalDate': {
-      if (!isText || !isRealDay(value)) return 'Choose the arrival date';
+      if (!isText || !isRealDay(value)) return 'Choose the date';
       const { min, max } = arrivalDates(now);
-      if (value < min) return 'Choose today or a later date';
-      return value > max ? 'Choose a date within the next year' : null;
+      if (value < min) return 'Choose a later date';
+      return value > max ? 'Choose a sooner date' : null;
     }
     case 'arrivalTime':
-      return isText && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? null : 'Enter the arrival time';
+      return isText && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? null : 'Enter the time';
     case 'comments':
       if (!isText) return 'Enter comments as text';
       if (value.length > MAX_COMMENTS) {

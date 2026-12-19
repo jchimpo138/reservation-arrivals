@@ -1,5 +1,5 @@
 import { Component, inject, Injector, signal } from '@angular/core';
-import { FlightPage } from './flight-page';
+import { FlightForm } from './flight-form';
 import { focusOn } from './focus-on';
 import { postJson } from './post-json';
 
@@ -7,16 +7,26 @@ import { postJson } from './post-json';
 export type LinkState = 'invalid' | 'used' | 'expired' | 'replaced' | 'closed';
 type View = 'no-link' | 'checking' | 'failed' | 'ok' | LinkState;
 
-/** Reads the token after the # once, then removes it from the address bar and history. */
-function takeTokenFromAddress(): string {
+const SAVED_TOKEN = 'invitation-token';
+
+/**
+ * Takes the token after the # out of the address bar (browser history keeps it) and saves it for
+ * this tab, so the page can be reloaded. Without one in the address, uses the saved one.
+ */
+function takeToken(): string {
   const token = location.hash.slice(1);
   if (token) history.replaceState(null, '', location.pathname);
-  return token;
+  try {
+    if (token) sessionStorage.setItem(SAVED_TOKEN, token);
+    return token || (sessionStorage.getItem(SAVED_TOKEN) ?? '');
+  } catch {
+    return token; // The browser blocks storage: a reload needs the link again.
+  }
 }
 
 @Component({
   selector: 'app-invite-page',
-  imports: [FlightPage],
+  imports: [FlightForm],
   // Another link opened in this tab changes only the part after #, which doesn't load the page again.
   host: { '(window:hashchange)': 'onHashChange()' },
   template: `
@@ -24,6 +34,7 @@ function takeTokenFromAddress(): string {
       @case ('no-link') {
         <h2>Open your invitation link</h2>
         <p>To add your flight details, open the link in the invitation email we sent you.</p>
+        <p>Reviewing this demo? <a href="/tester">Sign in to create a link.</a></p>
       }
       @case ('checking') {
         <p role="status">Checking your link…</p>
@@ -34,8 +45,15 @@ function takeTokenFromAddress(): string {
         <button type="button" class="main" (click)="check()">Try again</button>
       }
       @case ('ok') {
-        <h2>Welcome, {{ name() }}</h2>
-        <app-flight-page [token]="token" (linkRejected)="show($event)" />
+        @if (!sent()) {
+          <h2>Welcome, {{ name() }}</h2>
+        }
+        <app-flight-form
+          [token]="token"
+          [name]="name()"
+          (linkRejected)="show($event)"
+          (sent)="sent.set(true)"
+        />
       }
       @case ('used') {
         <h2>Your flight details were already sent</h2>
@@ -63,11 +81,12 @@ function takeTokenFromAddress(): string {
 export class InvitePage {
   private readonly injector = inject(Injector);
 
-  /** Kept only in memory: a page refresh needs the link from the email again. */
-  protected readonly token = takeTokenFromAddress();
+  protected readonly token = takeToken();
 
   protected readonly view = signal<View>(this.token ? 'checking' : 'no-link');
   protected readonly name = signal('');
+  /** The form shows its own heading once the details are sent. */
+  protected readonly sent = signal(false);
 
   constructor() {
     if (this.token) void this.check();

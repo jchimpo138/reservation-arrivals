@@ -1,6 +1,6 @@
 // Operator tool, run on your own computer: creates or updates a simulated reservation and issues
-// one invitation link for it. Nothing is written without --write. See "Issuing invitations" in
-// the README.
+// one invitation link for it. Nothing is written without --write. See "Issuing a link yourself" in
+// docs/setup.md.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs, parseEnv } from 'node:util';
@@ -10,7 +10,8 @@ import { arrivalDates, isRealDay } from '../../shared/flight-validation';
 import { newInvitation, type Reservation } from './invitations';
 
 const USAGE =
-  'Usage: npm --prefix functions run issue -- --project <id> --reservation <id>\n' +
+  'Usage, from the functions folder after npm run build:\n' +
+  '  node lib/functions/src/issue.js --project <id> --reservation <id>\n' +
   '         [--name <guest name> --email <address> --arrival YYYY-MM-DD [--not-eligible] [--user <id>]]\n' +
   '         [--write]';
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -118,7 +119,7 @@ async function issue(db: Firestore, { reservationId, details }: IssueRequest) {
     const existing = await tx.get(reservationRef);
     if (!details && !existing.exists) {
       throw new Error(
-        `reservation ${reservationId} doesn't exist. Give --email and --arrival to create it.`,
+        `reservation ${reservationId} doesn't exist. Give --name, --email and --arrival to create it.`,
       );
     }
     const active = await tx.get(

@@ -2,9 +2,13 @@ import { Component, ElementRef, input, signal, viewChild } from '@angular/core';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { airlinesMatching, COMMON_AIRLINES, type Airline } from './airlines';
 
+const isForwardTab = ({ key, shiftKey }: KeyboardEvent) => key === 'Tab' && !shiftKey;
+
 /**
- * The airline box, with suggestions under it. Guests can enter any other airline: a suggestion is
- * used only when they pick it. Our own list, because browsers draw a `<datalist>` their own way.
+ * The airline box, with suggestions under it. The top one is highlighted, and Tab or Enter picks the
+ * highlighted one. Guests can enter any other airline: what they typed stays when nothing matches,
+ * or when they close the list with Escape or click away. Our own list, because browsers draw a
+ * `<datalist>` their own way.
  */
 @Component({
   selector: 'app-airline-field',
@@ -21,7 +25,7 @@ import { airlinesMatching, COMMON_AIRLINES, type Airline } from './airlines';
       [attr.aria-controls]="matches().length ? 'airline-list' : null"
       [attr.aria-activedescendant]="active() >= 0 ? 'airline-' + active() : null"
       [attr.aria-invalid]="invalid()"
-      aria-describedby="airline-error"
+      aria-describedby="airline-hint airline-error"
       (input)="show(airlinesMatching(box.value))"
       (keydown)="onKey($event)"
       (blur)="show([])"
@@ -94,13 +98,13 @@ export class AirlineField {
   protected readonly airlinesMatching = airlinesMatching;
   /** The suggestions shown. The list is closed when there are none. */
   protected readonly matches = signal<readonly Airline[]>([]);
-  /** The suggestion the arrow keys are on, or -1. */
+  /** The highlighted suggestion, or -1 when there are none. */
   protected readonly active = signal(-1);
   private readonly list = viewChild<ElementRef<HTMLElement>>('list');
 
   protected show(matches: readonly Airline[]) {
     this.matches.set(matches);
-    this.active.set(-1);
+    this.active.set(matches.length ? 0 : -1);
   }
 
   protected pick(airline: Airline) {
@@ -114,23 +118,22 @@ export class AirlineField {
       this.move(event.key === 'ArrowDown' ? 1 : -1);
     } else if (event.key === 'Escape') {
       this.show([]);
-    } else if (event.key === 'Enter' && this.active() >= 0) {
-      // Picks the suggestion instead of sending the form.
-      event.preventDefault();
+    } else if (this.active() >= 0 && (event.key === 'Enter' || isForwardTab(event))) {
+      // Enter picks the suggestion instead of sending the form. Tab also moves to the next box.
+      if (event.key === 'Enter') event.preventDefault();
       this.pick(this.matches()[this.active()]);
     }
   }
 
-  /** Moves through the suggestions, opening them first if needed. */
+  /** Moves through the suggestions, or opens them. */
   private move(step: 1 | -1) {
     if (!this.matches().length) {
       const typed = this.control().value.trim();
       this.show(typed ? airlinesMatching(typed) : COMMON_AIRLINES);
+      return;
     }
     const count = this.matches().length;
-    if (!count) return;
-    const from = this.active() < 0 && step < 0 ? 0 : this.active();
-    this.active.set((from + step + count) % count);
+    this.active.set((this.active() + step + count) % count);
     this.list()?.nativeElement.children[this.active()]?.scrollIntoView({ block: 'nearest' });
   }
 }
