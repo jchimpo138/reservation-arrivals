@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { logger } from 'firebase-functions';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FlightInfoPayload } from '../../shared/flight';
-import { MRG_URL, outcomeOf, sendToMrg } from './mrg';
+import { MRG_URL, outcomeOf, sendToMrg, wakeMrg } from './mrg';
 
 describe('outcomeOf', () => {
   it.each([
@@ -121,6 +121,28 @@ describe('sendToMrg', () => {
     const { port } = spare.address() as AddressInfo;
     await new Promise((resolve) => spare.close(resolve));
     expect(await sendToMrg(flight, 't', 'c', `http://127.0.0.1:${port}/`)).toBe('not-sent');
+  });
+
+  it('wakes MRG with an empty GET that carries no token, and never fails', async () => {
+    requests.length = 0;
+    await wakeMrg(base + '/ok');
+    expect(requests).toHaveLength(1);
+    const [{ method, headers, body }] = requests;
+    expect({ method, body }).toEqual({ method: 'GET', body: '' });
+    expect(headers).not.toHaveProperty('token');
+    expect(headers).not.toHaveProperty('candidate');
+    await expect(wakeMrg(base + '/drop')).resolves.toBeUndefined();
+  });
+
+  it('logs an error when MRG refuses the API token, without logging the token', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    await send('/401');
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      'MRG refused the API token: check FLIGHT_API_TOKEN',
+    );
+    await send('/500');
+    expect(error).toHaveBeenCalledOnce();
+    error.mockRestore();
   });
 
   it('logs only the status, outcome and time taken, never the token or the details', async () => {

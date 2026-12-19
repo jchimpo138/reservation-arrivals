@@ -1,5 +1,6 @@
-import { Component, signal } from '@angular/core';
+import { Component, inject, Injector, signal } from '@angular/core';
 import { FlightPage } from './flight-page';
+import { focusOn } from './focus-on';
 import { postJson } from './post-json';
 
 /** Why a link can't be used, as the server reports it (see invitationState). */
@@ -34,7 +35,7 @@ function takeTokenFromAddress(): string {
       }
       @case ('ok') {
         <h2>Welcome, {{ name() }}</h2>
-        <app-flight-page [token]="token" (linkRejected)="view.set($event)" />
+        <app-flight-page [token]="token" (linkRejected)="show($event)" />
       }
       @case ('used') {
         <h2>Your flight details were already sent</h2>
@@ -60,6 +61,8 @@ function takeTokenFromAddress(): string {
   `,
 })
 export class InvitePage {
+  private readonly injector = inject(Injector);
+
   /** Kept only in memory: a page refresh needs the link from the email again. */
   protected readonly token = takeTokenFromAddress();
 
@@ -89,9 +92,17 @@ export class InvitePage {
       );
       if (status !== 200 || !data?.state) throw new Error(`invitation ${status}`);
       this.name.set(data.name ?? '');
-      this.view.set(data.state);
+      this.show(data.state);
+      // With no flight, this only wakes up the server and MRG while the guest fills in the form.
+      if (data.state === 'ok') postJson('/api/flight', { token: this.token }).catch(() => null);
     } catch {
-      this.view.set('failed');
+      this.show('failed');
     }
+  }
+
+  /** Changes what the page shows, and moves focus to its heading. */
+  protected show(view: View) {
+    this.view.set(view);
+    focusOn('app-invite-page > h2', this.injector);
   }
 }

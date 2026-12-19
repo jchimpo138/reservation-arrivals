@@ -9,6 +9,7 @@ const fake = vi.hoisted(() => ({
   docs: new Map<string, object>(),
   failUpdate: false,
   sendToMrg: vi.fn(),
+  wakeMrg: vi.fn(),
   verifyIdToken: vi.fn(),
 }));
 
@@ -25,13 +26,24 @@ vi.mock('firebase-admin/firestore', async (importOriginal) => ({
           if (fake.failUpdate) throw Object.assign(new Error('unavailable'), { code: 14 });
           fake.docs.set(path, { ...fake.docs.get(path), ...changes });
         },
+        // update() inside a transaction, which failUpdate doesn't affect.
+        claim: (changes: object) => fake.docs.set(path, { ...fake.docs.get(path), ...changes }),
         create: async (data: object) => {
           if (fake.docs.has(path)) throw new Error('already exists');
           fake.docs.set(path, data);
         },
       };
     };
+    let last: Promise<unknown> = Promise.resolve();
     return {
+      // One at a time, as Firestore's locks make them behave for the same invitation.
+      runTransaction: (work: (transaction: object) => Promise<unknown>) =>
+        (last = last.then(() =>
+          work({
+            get: (ref: ReturnType<typeof doc>) => ref.get(),
+            update: (ref: ReturnType<typeof doc>, changes: object) => ref.claim(changes),
+          }),
+        )),
       collection: (collection: string) => ({
         doc: (id: string) => doc(collection, id),
         // Only what generateMagicLink uses: where(field, 'in', values).count().get()
@@ -56,7 +68,7 @@ vi.mock('firebase-admin/firestore', async (importOriginal) => ({
 vi.mock('firebase-admin/auth', () => ({
   getAuth: () => ({ verifyIdToken: fake.verifyIdToken }),
 }));
-vi.mock('./mrg', () => ({ sendToMrg: fake.sendToMrg }));
+vi.mock('./mrg', () => ({ sendToMrg: fake.sendToMrg, wakeMrg: fake.wakeMrg }));
 
 import { checkInvitation, generateMagicLink, submitFlight } from './index';
 
@@ -70,7 +82,7 @@ const TOKEN = 'k'.repeat(43);
 const INVITATION_PATH = `invitations/${hashToken(TOKEN)}`;
 const FLIGHT = {
   airline: 'Delta',
-  flightNumber: 'DL 123',
+  flightNumber: 'DL123',
   arrivalDate: inDays(30),
   arrivalTime: '14:30',
   numOfGuests: 2,
@@ -130,6 +142,7 @@ beforeEach(() => {
   fake.docs.clear();
   fake.failUpdate = false;
   fake.sendToMrg.mockReset();
+  fake.wakeMrg.mockReset();
   fake.verifyIdToken.mockReset();
   vi.spyOn(logger, 'info').mockImplementation(() => {});
   vi.spyOn(logger, 'warn').mockImplementation(() => {});
@@ -203,10 +216,33 @@ describe('submitFlight', () => {
     fake.sendToMrg.mockResolvedValue('sent');
     await post(submitFlight, {
       token: TOKEN,
-      flight: { ...FLIGHT, comments: '  ', token: TOKEN, reservationId: 'res-1' },
+      flight: { ...FLIGHT, comments: '  ' },
       reservationId: 'res-2',
     });
     expect(fake.sendToMrg.mock.calls[0][0]).toEqual(FLIGHT);
+  });
+
+  it('only wakes MRG up when there is no flight, without using up a try', async () => {
+    givenLink();
+    const before = structuredClone([...fake.docs]);
+    expect((await post(submitFlight, { token: TOKEN })).status).toBe(204);
+    expect(fake.wakeMrg).toHaveBeenCalledOnce();
+    expect(fake.sendToMrg).not.toHaveBeenCalled();
+    expect([...fake.docs]).toEqual(before);
+
+    expect((await post(submitFlight, { token: 'unknown' })).status).toBe(403);
+    expect(fake.wakeMrg, 'never without a working link').toHaveBeenCalledOnce();
+  });
+
+  it('refuses a flight with any other field, and never calls MRG', async () => {
+    givenLink();
+    const flight = { ...FLIGHT, reservationId: 'res-2' };
+    expect(await post(submitFlight, { token: TOKEN, flight })).toEqual({
+      status: 400,
+      data: { errors: {} },
+    });
+    expect(fake.sendToMrg).not.toHaveBeenCalled();
+    expect(statusOfLink()).toBe('active');
   });
 
   it.each(['not-accepted', 'not-sent', 'problem'])(
@@ -246,6 +282,51 @@ describe('submitFlight', () => {
       data: { state: 'used' },
     });
     expect(fake.sendToMrg).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends once when the same link is submitted many times at the same moment', async () => {
+    givenLink();
+    fake.sendToMrg.mockImplementation(
+      () => new Promise((done) => setTimeout(() => done('sent'), 20)),
+    );
+    const replies = await Promise.all(
+      Array.from({ length: 8 }, () => post(submitFlight, { token: TOKEN, flight: FLIGHT })),
+    );
+    expect(fake.sendToMrg).toHaveBeenCalledOnce();
+    expect(replies.filter((reply) => reply.status === 200)).toHaveLength(1);
+    expect(replies.filter((reply) => reply.status === 409)).toEqual(
+      Array(7).fill({ status: 409, data: { outcome: 'sending' } }),
+    );
+    expect(statusOfLink()).toBe('used');
+  });
+
+  it('stops calling MRG once the link has been tried 20 times', async () => {
+    givenLink();
+    fake.sendToMrg.mockResolvedValue('not-sent');
+    for (let count = 0; count < 20; count++) {
+      expect((await post(submitFlight, { token: TOKEN, flight: FLIGHT })).status).toBe(200);
+    }
+    expect(await post(submitFlight, { token: TOKEN, flight: FLIGHT })).toEqual({
+      status: 429,
+      data: { outcome: 'limit' },
+    });
+    expect(fake.sendToMrg).toHaveBeenCalledTimes(20);
+  });
+
+  it('does not count details that fail the checks as a try', async () => {
+    givenLink();
+    await post(submitFlight, { token: TOKEN, flight: {} });
+    expect(fake.docs.get(INVITATION_PATH)).not.toHaveProperty('attempts');
+  });
+
+  it('still reports a failed send when the link cannot be released', async () => {
+    givenLink();
+    fake.sendToMrg.mockResolvedValue('not-sent');
+    fake.failUpdate = true;
+    expect(await post(submitFlight, { token: TOKEN, flight: FLIGHT })).toEqual({
+      status: 200,
+      data: { outcome: 'not-sent' },
+    });
   });
 
   it.each([
@@ -292,7 +373,7 @@ describe('submitFlight', () => {
       vi.mocked(logger.info).mock.calls,
       vi.mocked(logger.error).mock.calls,
     ]);
-    for (const secret of [TOKEN, hashToken(TOKEN), 'test-mrg-token', 'DL 123', 'Jordan Rivera']) {
+    for (const secret of [TOKEN, hashToken(TOKEN), 'test-mrg-token', 'DL123', 'Jordan Rivera']) {
       expect(logged).not.toContain(secret);
     }
   });

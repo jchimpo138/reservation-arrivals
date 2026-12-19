@@ -1,12 +1,14 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { describe, expect, it } from 'vitest';
 import {
+  claimSend,
   hashToken,
   invitationState,
   isOpen,
   newInvitation,
   pickOpenReservation,
   listSetting,
+  MAX_ATTEMPTS,
   type Invitation,
   type Reservation,
 } from './invitations';
@@ -64,8 +66,10 @@ describe('isOpen', () => {
     expect(isOpen(reservation(arrivalDate), NOW)).toBe(true);
   });
 
-  it('is closed once the arrival date has passed', () => {
-    expect(isOpen(reservation('2026-12-17'), NOW)).toBe(false);
+  it('stays open until the arrival day is over everywhere in the world', () => {
+    const lastMoment = Date.parse('2026-12-19T11:59:59Z'); // still December 18 at UTC-12
+    expect(isOpen(reservation('2026-12-18'), lastMoment)).toBe(true);
+    expect(isOpen(reservation('2026-12-18'), lastMoment + 1000)).toBe(false);
   });
 
   it('is closed when the reservation is not eligible', () => {
@@ -163,5 +167,50 @@ describe('invitationState', () => {
   it('reports a used link as used even after it expires', () => {
     const old = invitation({ status: 'used', expiresAt: Timestamp.fromMillis(NOW - DAY_MS) });
     expect(invitationState(old, reservation, NOW)).toBe('used');
+  });
+});
+
+describe('claimSend', () => {
+  const reservation: Reservation = {
+    name: 'Jordan Rivera',
+    userId: 'user-1',
+    email: 'guest1@example.test',
+    arrivalDate: '2026-12-25',
+    eligible: true,
+  };
+  const claim = (changes: Partial<Invitation> = {}) =>
+    claimSend(
+      {
+        reservationId: 'res-1001',
+        status: 'active',
+        expiresAt: Timestamp.fromMillis(NOW + DAY_MS),
+        ...changes,
+      },
+      reservation,
+      NOW,
+    );
+
+  it('counts the try and blocks the link for a minute', () => {
+    const sendingUntil = Timestamp.fromMillis(NOW + 60_000);
+    expect(claim()).toEqual({ result: 'ok', changes: { attempts: 1, sendingUntil } });
+    expect(claim({ attempts: 4, sendingUntil: null })).toEqual({
+      result: 'ok',
+      changes: { attempts: 5, sendingUntil },
+    });
+  });
+
+  it('refuses a copy while sending, until the minute is up', () => {
+    expect(claim({ sendingUntil: Timestamp.fromMillis(NOW + 1) })).toEqual({ result: 'sending' });
+    expect(claim({ sendingUntil: Timestamp.fromMillis(NOW) }).result).toBe('ok');
+  });
+
+  it('allows the last try and refuses the next', () => {
+    expect(claim({ attempts: MAX_ATTEMPTS - 1 }).result).toBe('ok');
+    expect(claim({ attempts: MAX_ATTEMPTS })).toEqual({ result: 'limit' });
+  });
+
+  it('refuses a link that stopped working', () => {
+    expect(claim({ status: 'used' })).toEqual({ result: 'used' });
+    expect(claim({ expiresAt: Timestamp.fromMillis(NOW) })).toEqual({ result: 'expired' });
   });
 });

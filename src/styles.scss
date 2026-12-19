@@ -41,6 +41,11 @@ textarea {
   outline-offset: 3px;
 }
 
+// Only the page moves focus to these, so they don't need the ring that shows where Tab went.
+[tabindex='-1']:focus-visible {
+  outline: none;
+}
+
 .site-header {
   display: flex;
   align-items: center;
@@ -136,12 +141,12 @@ textarea {
   resize: vertical;
 }
 
-// Keeps room for one line, so a new error doesn't move the button someone is about to tap.
 .hint {
   margin: 0.3rem 0 0;
   font-size: 1rem;
 }
 
+// Keeps room for one line, so a new error doesn't move the button someone is about to tap.
 .field-error {
   min-height: 1.6rem;
   margin: 0.3rem 0 0;
@@ -180,8 +185,8 @@ button {
     }
   }
 
-  &:disabled,
-  &:disabled:hover {
+  &:is(:disabled, [aria-disabled='true']),
+  &:is(:disabled, [aria-disabled='true']):hover {
     border-color: #dcdfdb;
     background: #dcdfdb;
     color: var(--muted);

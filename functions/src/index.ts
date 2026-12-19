@@ -1,12 +1,13 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, type DocumentReference } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { defineSecret, defineString } from 'firebase-functions/params';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { onRequest, type Request } from 'firebase-functions/v2/https';
 import { validateFlight } from '../../shared/flight';
 import {
+  claimSend,
   hashToken,
   invitationState,
   newInvitation,
@@ -15,7 +16,7 @@ import {
   type Invitation,
   type Reservation,
 } from './invitations';
-import { sendToMrg } from './mrg';
+import { sendToMrg, wakeMrg } from './mrg';
 
 // At most 5 copies of each function run at once, which keeps the bill bounded.
 setGlobalOptions({ region: 'us-central1', maxInstances: 5 });
@@ -129,11 +130,30 @@ export const generateMagicLink = onRequest(async (req, res) => {
   res.json({ link: `${appUrl.value()}/invite#${next.token}` });
 });
 
+/** Claims a link for one send, unless it stopped working, is already sending or is out of tries. */
+function claim(ref: DocumentReference) {
+  return db.runTransaction(async (transaction) => {
+    const invitation = (await transaction.get(ref)).data() as Invitation | undefined;
+    const reservation = invitation
+      ? ((
+          await transaction.get(db.collection('reservations').doc(invitation.reservationId))
+        ).data() as Reservation | undefined)
+      : undefined;
+    const claimed = claimSend(invitation, reservation);
+    if (claimed.result === 'ok') transaction.update(ref, claimed.changes);
+    return claimed.result;
+  });
+}
+
 /**
  * POST /api/flight {token, flight}
- * Checks the link again, validates the details, forwards them to MRG and reports the outcome
- * honestly. The link is marked used only after MRG confirms it received the details; after any
- * other outcome it stays active, so the guest can try again.
+ * Checks the link again, validates the details, claims the link, forwards the details to MRG and
+ * reports the outcome honestly. The link is marked used only after MRG confirms it received the
+ * details; after any other outcome it stays active, so the guest can try again. A copy sent at the
+ * same moment gets 409, and a link that has been tried MAX_ATTEMPTS times gets 429.
+ *
+ * With a working link but no flight, it only wakes MRG up. The page asks for this when the form
+ * opens, which also starts this function.
  */
 export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req, res) => {
   if (req.method !== 'POST') {
@@ -146,28 +166,45 @@ export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req,
     return;
   }
 
-  const checked = validateFlight((req.body as { flight?: unknown }).flight);
+  const { flight } = req.body as { flight?: unknown };
+  if (flight === undefined) {
+    await wakeMrg();
+    res.status(204).end();
+    return;
+  }
+  const checked = validateFlight(flight);
   if ('errors' in checked) {
     res.status(400).json({ errors: checked.errors });
     return;
   }
 
   const { reservationId } = link.invitation;
-  const outcome = await sendToMrg(checked.flight, flightApiToken.value(), candidateName.value());
-  logger.info('Flight submission', { reservationId, outcome });
-  if (outcome !== 'sent') {
-    res.json({ outcome });
+  const claimed = await claim(link.ref);
+  if (claimed === 'sending' || claimed === 'limit') {
+    logger.warn('Flight submission refused', { reservationId, reason: claimed });
+    res.status(claimed === 'sending' ? 409 : 429).json({ outcome: claimed });
     return;
   }
+  if (claimed !== 'ok') {
+    res.status(403).json({ state: claimed });
+    return;
+  }
+
+  const outcome = await sendToMrg(checked.flight, flightApiToken.value(), candidateName.value());
+  logger.info('Flight submission', { reservationId, outcome });
+  const sent = outcome === 'sent';
   try {
-    await link.ref.update({ status: 'used' });
+    await link.ref.update({ sendingUntil: null, ...(sent && { status: 'used' }) });
   } catch (error) {
-    // MRG has the details, so this is not a failed send. The link may still open the form.
-    logger.error('Flight sent, but the invitation could not be marked used', {
-      reservationId,
-      code: (error as { code?: unknown }).code,
-    });
-    res.json({ outcome, linkClosed: false });
+    // The outcome stands either way. After a failed send, the link works again within a minute.
+    // After a sent one, MRG has the details, but the link may still open the form.
+    logger.error(
+      sent
+        ? 'Flight sent, but the invitation could not be marked used'
+        : 'The invitation could not be released after a failed send',
+      { reservationId, code: (error as { code?: unknown }).code },
+    );
+    res.json(sent ? { outcome, linkClosed: false } : { outcome });
     return;
   }
   res.json({ outcome });

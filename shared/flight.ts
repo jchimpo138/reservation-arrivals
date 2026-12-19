@@ -1,4 +1,5 @@
-// Used by both the Angular form and the submitFlight function, so the rules exist once.
+// Used by both the Angular form and the submitFlight function, so the rules exist once. MRG only
+// checks that the required fields aren't empty, so these rules are the real protection.
 
 /** The body the MRG flight-info API expects. */
 export interface FlightInfoPayload {
@@ -10,88 +11,116 @@ export interface FlightInfoPayload {
   comments?: string;
 }
 
-export type FlightErrors = Partial<Record<keyof FlightInfoPayload, string>>;
+export type FlightField = keyof FlightInfoPayload;
+export type FlightErrors = Partial<Record<FlightField, string>>;
 
-export const MAX_GUESTS = 20;
-export const MAX_COMMENTS = 500;
-const DAY_MS = 86_400_000;
+export const MAX_GUESTS = 99;
+const MAX_COMMENTS = 500;
+const HOUR_MS = 3_600_000;
 
-/** A clean payload ready to send, or the problems found, by field. */
+/** The UTC date at a moment, as YYYY-MM-DD. */
+const toDay = (time: number) => new Date(time).toISOString().slice(0, 10);
+
+/**
+ * The first and last arrival dates allowed: from any day that is still today somewhere in the
+ * world, to a year ahead.
+ */
+export function arrivalDates(now = Date.now()): { min: string; max: string } {
+  const [year, month, day] = toDay(now + 14 * HOUR_MS)
+    .split('-')
+    .map(Number);
+  return { min: toDay(now - 12 * HOUR_MS), max: toDay(Date.UTC(year + 1, month - 1, day)) };
+}
+
+/** Removes stray spaces and settles on one way to write a flight number, such as DL1234. */
+function tidy(field: FlightField, value: unknown): unknown {
+  if (typeof value !== 'string') return value ?? '';
+  if (field === 'flightNumber') {
+    // Only the space after a full airline code, so "D 12" can't pass as airline D1.
+    return value
+      .trim()
+      .toUpperCase()
+      .replace(/^([A-Z\d]{2,3})\s+(?=\d)/, '$1');
+  }
+  return field === 'airline' ? value.trim().replace(/\s+/g, ' ') : value.trim();
+}
+
+/** Says what is wrong with one field's value, or returns null when it is fine. */
+export function flightProblem(field: FlightField, input: unknown, now = Date.now()): string | null {
+  const value = tidy(field, input);
+  if (field === 'numOfGuests') {
+    if (typeof value !== 'number') return 'Enter the number of guests';
+    return Number.isInteger(value) && value >= 1 && value <= MAX_GUESTS
+      ? null
+      : `Enter a whole number, 1 to ${MAX_GUESTS}`;
+  }
+  const isText = typeof value === 'string';
+  switch (field) {
+    case 'airline':
+      if (!isText || value.length < 2) return 'Enter the airline';
+      if (value.length > 60) return 'Use 60 characters or fewer for the airline';
+      return /\p{Cc}/u.test(value) ? 'Use only letters, numbers and symbols' : null;
+    case 'flightNumber':
+      if (!isText || !value) return 'Enter the flight number';
+      // Airline code (2 characters, like DL, B6 or 9W, or 3 letters), then 1-4 digits. A 2-character
+      // code needs a letter, or a plain "1234" would pass as airline 12, flight 34.
+      return /^([A-Z]{2,3}|[A-Z]\d|\d[A-Z])\d{1,4}[A-Z]?$/.test(value)
+        ? null
+        : 'Enter a flight number like BA117, DL89 or DL2549';
+    case 'arrivalDate': {
+      if (!isText || !isRealDay(value)) return 'Choose the arrival date';
+      const { min, max } = arrivalDates(now);
+      if (value < min) return 'Choose today or a later date';
+      return value > max ? 'Choose a date within the next year' : null;
+    }
+    case 'arrivalTime':
+      return isText && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? null : 'Enter the arrival time';
+    case 'comments':
+      if (!isText) return 'Enter comments as text';
+      if (value.length > MAX_COMMENTS) {
+        return `Shorten your comments to ${MAX_COMMENTS} characters (it’s ${value.length} now)`;
+      }
+      // Any control character except a tab or a new line.
+      return /[^\P{Cc}\t\n\r]/u.test(value) ? 'Use only letters, numbers and symbols' : null;
+  }
+}
+
+const FIELDS: FlightField[] = [
+  'airline',
+  'flightNumber',
+  'arrivalDate',
+  'arrivalTime',
+  'numOfGuests',
+  'comments',
+];
+
+/**
+ * A clean payload ready to send, or the problems found, by field. Input with a property that isn't
+ * a flight field is refused too; there's no field to blame, so `errors` can be empty.
+ */
 export function validateFlight(
   input: unknown,
   now = Date.now(),
 ): { flight: FlightInfoPayload } | { errors: FlightErrors } {
-  const value = (typeof input === 'object' && input !== null ? input : {}) as Record<
-    string,
-    unknown
-  >;
-  const text = (key: string) => (typeof value[key] === 'string' ? value[key].trim() : '');
+  const values: Partial<Record<string, unknown>> =
+    typeof input === 'object' && input !== null ? { ...input } : {};
   const errors: FlightErrors = {};
-
-  const airline = text('airline');
-  if (airline.length < 2 || airline.length > 60) {
-    errors.airline =
-      airline.length > 60 ? 'Use 60 characters or fewer for the airline' : 'Enter the airline';
+  for (const field of FIELDS) {
+    const problem = flightProblem(field, values[field], now);
+    if (problem) errors[field] = problem;
   }
+  const onlyFlightFields = Object.keys(values).every((key) => FIELDS.includes(key as FlightField));
+  if (Object.keys(errors).length > 0 || !onlyFlightFields) return { errors };
 
-  const flightNumber = text('flightNumber');
-  // Airline code (2 characters with a letter, like DL or B6, or 3 letters), then 1-4 digits.
-  if (!/^([A-Za-z]{2,3}|[A-Za-z]\d|\d[A-Za-z]) ?\d{1,4}[A-Za-z]?$/.test(flightNumber)) {
-    errors.flightNumber = flightNumber
-      ? 'Enter a flight number like BA117 or DL89'
-      : 'Enter the flight number';
-  }
+  const { comments, ...flight } = Object.fromEntries(
+    FIELDS.map((field) => [field, tidy(field, values[field])]),
+  ) as unknown as FlightInfoPayload;
+  // Optional: sent only when the guest wrote something.
+  return { flight: { ...flight, ...(comments && { comments }) } };
+}
 
-  // Compared as UTC dates. A day of leeway in the past allows for time zones behind UTC.
-  const arrivalDate = text('arrivalDate');
-  const isRealDate =
-    /^\d{4}-\d{2}-\d{2}$/.test(arrivalDate) &&
-    !isNaN(Date.parse(arrivalDate)) &&
-    new Date(arrivalDate).toISOString().startsWith(arrivalDate);
-  const earliest = new Date(now - DAY_MS).toISOString().slice(0, 10);
-  const latest = new Date(now + 365 * DAY_MS).toISOString().slice(0, 10);
-  if (!isRealDate || arrivalDate < earliest || arrivalDate > latest) {
-    errors.arrivalDate = !isRealDate
-      ? 'Choose the arrival date'
-      : arrivalDate < earliest
-        ? 'Choose today or a later date'
-        : 'Choose a date within the next year';
-  }
-
-  const arrivalTime = text('arrivalTime');
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(arrivalTime)) {
-    errors.arrivalTime = 'Enter the arrival time';
-  }
-
-  const numOfGuests = value['numOfGuests'];
-  if (
-    typeof numOfGuests !== 'number' ||
-    !Number.isInteger(numOfGuests) ||
-    numOfGuests < 1 ||
-    numOfGuests > MAX_GUESTS
-  ) {
-    errors.numOfGuests =
-      typeof numOfGuests === 'number'
-        ? `Enter a whole number, 1 to ${MAX_GUESTS}`
-        : 'Enter the number of guests';
-  }
-
-  const comments = text('comments');
-  const commentsGiven = value['comments'] !== undefined && value['comments'] !== null;
-  if (commentsGiven && (typeof value['comments'] !== 'string' || comments.length > MAX_COMMENTS)) {
-    errors.comments = `Shorten your comments to ${MAX_COMMENTS} characters (it’s ${comments.length} now)`;
-  }
-
-  if (Object.keys(errors).length > 0) return { errors };
-  return {
-    flight: {
-      airline,
-      arrivalDate,
-      arrivalTime,
-      flightNumber,
-      numOfGuests: numOfGuests as number,
-      // Optional: sent only when the guest wrote something.
-      ...(comments ? { comments } : {}),
-    },
-  };
+/** Rejects dates that don't exist, such as February 30. */
+function isRealDay(value: string): boolean {
+  const time = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : NaN;
+  return !Number.isNaN(time) && toDay(time) === value;
 }

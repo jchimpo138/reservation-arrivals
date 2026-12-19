@@ -2,8 +2,10 @@ import { Component, inject, OnDestroy, signal } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   connectAuthEmulator,
-  getAuth,
+  indexedDBLocalPersistence,
+  initializeAuth,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
@@ -23,7 +25,10 @@ function testerAuth(): Promise<Auth> {
     const config = local
       ? { apiKey: 'demo-api-key', projectId: 'demo-reservation-arrivals' }
       : await (await fetch('/__/firebase/init.json')).json();
-    const testerAuth = getAuth(initializeApp(config));
+    // Not getAuth(), which also loads pop-up sign-in scripts that the site's security policy blocks.
+    const testerAuth = initializeAuth(initializeApp(config), {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+    });
     if (local) connectAuthEmulator(testerAuth, 'http://127.0.0.1:9399', { disableWarnings: true });
     return testerAuth;
   })());
