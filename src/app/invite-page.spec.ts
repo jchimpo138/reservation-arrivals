@@ -104,6 +104,14 @@ describe('InvitePage', () => {
     expect(server, 'nothing to wake up').toHaveBeenCalledOnce();
   });
 
+  it('tells a guest with a used link whom to contact', async () => {
+    reply({ state: 'used' });
+    await open('/invite#the-token');
+    expect(host.textContent!.replace(/\s+/g, ' ')).toContain(
+      "If your flight has changed, or you didn't send these details, please contact your reservation agent.",
+    );
+  });
+
   it('swaps the welcome for the confirmation once the details are sent', async () => {
     reply({ state: 'ok', name: 'Jordan Rivera' });
     const { settle } = await open('/invite#the-token');
@@ -120,7 +128,11 @@ describe('InvitePage', () => {
       field.dispatchEvent(new Event('input'));
     }
     reply({ outcome: 'sent' });
+    // The test browser can't open or close a dialog.
+    HTMLDialogElement.prototype.showModal = HTMLDialogElement.prototype.close = () => undefined;
     host.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await new Promise((done) => setTimeout(done, 500)); // Send does nothing until then.
+    host.querySelector<HTMLButtonElement>('dialog button.main')!.click();
     await settle();
     expect([...host.querySelectorAll('h2')].map((h2) => h2.textContent)).toEqual([
       'You’re all set!',

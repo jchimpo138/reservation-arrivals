@@ -11,6 +11,7 @@ import {
   claimSend,
   hashToken,
   invitationState,
+  newConfirmationNumber,
   newInvitation,
   listSetting,
   pickReservation,
@@ -224,12 +225,13 @@ export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req,
   const sent = outcome === 'sent';
   // Only someone who has just sent a flight sees the reservation ID, not everyone who opens a link.
   const reply = sent ? { outcome, reservationId } : { outcome };
+  const confirmationNumber = sent ? newConfirmationNumber() : undefined;
   try {
     const batch = db.batch(); // Both changes or neither.
     batch.update(link.ref, { sendingUntil: null, ...(sent && { status: 'used' }) });
     if (sent) {
       const reservation = db.collection('reservations').doc(reservationId);
-      batch.update(reservation, { ...BLANK_FLIGHT, ...checked.flight });
+      batch.update(reservation, { ...BLANK_FLIGHT, ...checked.flight, confirmationNumber });
     }
     await batch.commit();
   } catch (error) {
@@ -242,8 +244,9 @@ export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req,
         : 'The invitation could not be released after a failed send',
       { reservationId, code: (error as { code?: unknown }).code },
     );
+    // No confirmation number, because there is no record of it.
     res.json(sent ? { ...reply, linkClosed: false } : reply);
     return;
   }
-  res.json(reply);
+  res.json({ ...reply, ...(confirmationNumber && { confirmationNumber }) });
 });

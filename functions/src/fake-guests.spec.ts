@@ -31,6 +31,7 @@ describe('fakeGuests', () => {
         arrivalTime: null,
         numOfGuests: null,
         comments: null,
+        confirmationNumber: null,
       },
     });
   });

@@ -17,6 +17,7 @@ export type FlightErrors = Partial<Record<FlightField, string>>;
 
 export const MAX_GUESTS = 99;
 const MAX_COMMENTS = 500;
+const MAX_DAYS_AHEAD = 30;
 const HOUR_MS = 3_600_000;
 
 /** The UTC date at a moment, as YYYY-MM-DD. */
@@ -24,13 +25,13 @@ const toDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 
 /**
  * The first and last arrival dates allowed: from any day that is still today somewhere in the
- * world, to a year ahead.
+ * world, to 30 days ahead.
  */
 export function arrivalDates(now = Date.now()): { min: string; max: string } {
-  const [year, month, day] = toDay(now + 14 * HOUR_MS)
-    .split('-')
-    .map(Number);
-  return { min: toDay(now - 12 * HOUR_MS), max: toDay(Date.UTC(year + 1, month - 1, day)) };
+  return {
+    min: toDay(now - 12 * HOUR_MS),
+    max: toDay(now + (14 + MAX_DAYS_AHEAD * 24) * HOUR_MS),
+  };
 }
 
 /** Removes stray spaces and dashes, and settles on one way to write a flight number, such as DL1234. */
@@ -61,8 +62,9 @@ export function flightProblem(field: FlightField, input: unknown, now = Date.now
     case 'airline':
       if (!isText || value.length < 2 || !/\p{L}/u.test(value)) return 'Enter the airline';
       if (value.length > 60) return 'Use 60 characters or fewer';
-      // Control characters, and invisible ones such as a zero-width space.
-      return /[\p{Cc}\p{Cf}]/u.test(value) ? 'Use only letters, numbers and symbols' : null;
+      // Control characters, invisible ones such as a zero-width space, and half an emoji (\p{Cs}),
+      // which Firestore can't save.
+      return /[\p{Cc}\p{Cf}\p{Cs}]/u.test(value) ? 'Use only letters, numbers and symbols' : null;
     case 'flightNumber':
       if (!isText || !value) return 'Enter the flight number';
       // Airline code (2 characters, like DL, B6 or 9W, or 3 letters), then 1-4 digits, not all 0. A
@@ -74,7 +76,7 @@ export function flightProblem(field: FlightField, input: unknown, now = Date.now
       if (!isText || !isRealDay(value)) return 'Enter a valid date'; // Browsers give a blank for April 31 too.
       const { min, max } = arrivalDates(now);
       if (value < min) return 'Pick a later date';
-      return value > max ? 'Pick a sooner date' : null;
+      return value > max ? `Latest is ${monthAndDay(max)}` : null;
     }
     case 'arrivalTime':
       return isText && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? null : 'Enter the time';
@@ -83,8 +85,8 @@ export function flightProblem(field: FlightField, input: unknown, now = Date.now
       if (value.length > MAX_COMMENTS) {
         return `Shorten your comments to ${MAX_COMMENTS} characters (it’s ${value.length} now)`;
       }
-      // Any control character except a tab or a new line.
-      return /[^\P{Cc}\t\n\r]/u.test(value) ? 'Use only letters, numbers and symbols' : null;
+      // Any control character except a tab or a new line, or half an emoji.
+      return /[^\P{Cc}\t\n\r]|\p{Cs}/u.test(value) ? 'Use only letters, numbers and symbols' : null;
   }
 }
 
@@ -120,6 +122,12 @@ export function validateFlight(
   ) as unknown as FlightInfoPayload;
   // Optional: sent only when the guest wrote something.
   return { flight: { ...flight, ...(comments && { comments }) } };
+}
+
+/** A day the way people write it, such as Jan 2. */
+function monthAndDay(day: string): string {
+  const options = { month: 'short', day: 'numeric', timeZone: 'UTC' } as const;
+  return new Date(day).toLocaleDateString('en-US', options);
 }
 
 /** Rejects dates that don't exist, such as February 30. */

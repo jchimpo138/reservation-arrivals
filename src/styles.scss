@@ -279,7 +279,25 @@ button,
   }
 }
 
-// The flight details on the confirmation page.
+// The details to check before sending.
+dialog {
+  width: min(31rem, 100% - 2rem);
+  padding: 1.5rem 1.25rem;
+  border: 0;
+  border-radius: 1.5rem;
+  color: inherit;
+
+  &::backdrop {
+    background: rgb(0 0 0 / 50%);
+  }
+
+  // Wide enough for "Send flight details" on one line, so on a phone the buttons stack.
+  .pair {
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  }
+}
+
+// The flight details, before sending and on the confirmation page.
 .summary {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -297,6 +315,22 @@ button,
   dd {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+}
+
+.after-summary {
+  margin: 1rem 0 0;
+}
+
+// On paper, only the confirmation itself.
+@media print {
+  .site-header,
+  button,
+  app-confetti {
+    display: none;
+  }
+  .card {
+    box-shadow: none;
   }
 }
 

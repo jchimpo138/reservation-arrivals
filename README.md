@@ -14,7 +14,7 @@ Built with Angular, Firebase Hosting, Cloud Functions, Firestore and Firebase Au
 1. Open the [tester page](https://mrg-flight-info.web.app/tester) and sign in. The sign-in is shared
    privately.
 2. Press **Create magic link** and open the link. This stands in for the email a guest would get.
-3. Fill in the flight form and send it.
+3. Fill in the flight form, check the details and send them.
 
 Each submission is really sent to the challenge endpoint and saved in the demo user database, so
 please don't enter personal information.
@@ -52,9 +52,9 @@ flowchart LR
    also sets check-in to a week from now.
 2. **The guest opens it.** The server checks the link, and the page shows a welcome, the check-in
    date and the form. A link that is used, expired or otherwise closed shows the reason instead.
-3. **The guest sends the form.** The server checks the link and the details again, then calls the
-   challenge endpoint. Only when it confirms does the server save the flight with the reservation
-   and mark the link used.
+3. **The guest checks the details and sends them.** The server checks the link and the details
+   again, then calls the challenge endpoint. Only when it confirms does the server save the flight
+   with the reservation and mark the link used. The guest sees a confirmation they can print.
 
 | Challenge endpoint's reply      | What the guest sees                | Link        |
 | ------------------------------- | ---------------------------------- | ----------- |
@@ -120,6 +120,9 @@ Both use stand-ins for the challenge endpoint, so they never call the real API a
 
 ## Known limitations
 
+- **The confirmation number is ours.** The server creates it after the challenge endpoint confirms,
+  and saves it with the flight, standing in for the one a real CRM would issue. The challenge
+  endpoint only replies `true`, and never receives the number.
 - **No email is sent.** The tester page stands in for it.
 - **A retry can send details twice.** If the API doesn't reply clearly, the first try may have
   arrived, and the API has no way to check.

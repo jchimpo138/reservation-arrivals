@@ -68,6 +68,8 @@ describe('validateFlight: individual rules', () => {
     'Delta\u0007',
     '\u200b\u200b',
     'Delta\u202e',
+    'Delta\ud800',
+    'Delta\udfff',
     '--',
     '12',
   ])('rejects airline %j', (airline) => {
@@ -127,14 +129,15 @@ describe('validateFlight: individual rules', () => {
 describe('validateFlight: date boundaries', () => {
   it.each([
     ['today', '2026-12-18'],
-    ['a year from today, which is already December 19 in the east', '2027-12-19'],
+    ['30 days from today, which is already December 19 in the east', '2027-01-18'],
   ])('accepts %s', (_, arrivalDate) => {
     expect(withField('arrivalDate', arrivalDate)).toEqual([]);
   });
 
   it.each([
     ['yesterday', '2026-12-17'],
-    ['more than a year ahead', '2027-12-20'],
+    ['more than 30 days ahead', '2027-01-19'],
+    ['the right day in the wrong year', '2027-12-25'],
     ['a date that does not exist', '2026-02-30'],
     ['a date with a time', '2026-12-25T00:00'],
     ['US format', '12/25/2026'],
@@ -171,6 +174,11 @@ describe('validateFlight: optional comments', () => {
   it('keeps new lines and tabs, and rejects other control characters', () => {
     expect(withField('comments', 'Car seat\n\tand golf bags')).toEqual([]);
     expect(withField('comments', 'Car\u0000seat')).toEqual(['comments']);
+  });
+  it('accepts an emoji, and rejects half of one, which Firestore cannot save', () => {
+    expect(withField('comments', '😀 see you soon')).toEqual([]);
+    expect(withField('comments', '\ud800')).toEqual(['comments']);
+    expect(withField('comments', '\udfff')).toEqual(['comments']);
   });
   it.each([5, {}, ['text']])('rejects %j, with a message that fits', (comments) => {
     expect(validateFlight({ ...valid, comments }, NOW)).toEqual({

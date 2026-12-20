@@ -73,8 +73,9 @@ collections:
 
 - `customers/{customerId}`: `name` and `email`. A customer can have several reservations.
 - `reservations/{reservationId}`: `customerId` and `checkinDate`, plus the flight: `airline`,
-  `flightNumber`, `arrivalDate`, `arrivalTime`, `numOfGuests` and `comments`. The flight fields are
-  `null` until the challenge endpoint confirms it received them.
+  `flightNumber`, `arrivalDate`, `arrivalTime`, `numOfGuests` and `comments`, and the
+  `confirmationNumber` our server creates. These are `null` until the challenge endpoint confirms it
+  received the flight. The number is never sent to it.
 - `invitations/{tokenHash}`: `reservationId`, `expiresAt`, `status` (`active` or `used`), and once
   details are sent with it, `attempts` and `sendingUntil`
 

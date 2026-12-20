@@ -1,10 +1,13 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { Timestamp } from 'firebase-admin/firestore';
 import { arrivalDates, type FlightInfoPayload } from '../../shared/flight-validation';
 
 /** The flight details a reservation is missing until the guest sends them: null means blank. */
 export type SavedFlight = {
   [Field in keyof Required<FlightInfoPayload>]: Required<FlightInfoPayload>[Field] | null;
+} & {
+  /** Ours, standing in for the one a CRM would issue. The challenge endpoint never gets it. */
+  confirmationNumber: string | null;
 };
 
 export const BLANK_FLIGHT: SavedFlight = {
@@ -14,6 +17,7 @@ export const BLANK_FLIGHT: SavedFlight = {
   arrivalTime: null,
   numOfGuests: null,
   comments: null,
+  confirmationNumber: null,
 };
 
 // The demo user database stands in for Monster Reservations' CRM. Everyone in it is made up.
@@ -53,6 +57,15 @@ const DAY_MS = 86_400_000;
 export const MAX_ATTEMPTS = 20;
 /** As long as submitFlight can run, so a send that crashed stops blocking the link after it. */
 const SENDING_MS = 60_000;
+
+// No 0, O, 1, I or L, which are easily mixed up when read out.
+const CONFIRMATION_CHARACTERS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+
+/** A new confirmation number, such as FL-7K3M9QXP. */
+export function newConfirmationNumber(): string {
+  const pick = () => CONFIRMATION_CHARACTERS[randomInt(CONFIRMATION_CHARACTERS.length)];
+  return `FL-${Array.from({ length: 8 }, pick).join('')}`;
+}
 
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');

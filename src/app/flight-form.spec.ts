@@ -25,7 +25,16 @@ describe('FlightForm', () => {
       field(id).dispatchEvent(new Event('input'));
     }
   }
-  const send = () => page.querySelector('form')!.dispatchEvent(new Event('submit'));
+  const review = () => page.querySelector('form')!.dispatchEvent(new Event('submit'));
+  const dialog = () => page.querySelector('dialog')!;
+  const [EDIT, SEND] = [0, 1];
+  const press = (button: number) => dialog().querySelectorAll('button')[button].click();
+  let clock = 0;
+  const send = () => {
+    review();
+    clock += 500;
+    press(SEND);
+  };
   /** Waits for the server's reply to be shown. */
   const settle = async () => {
     await new Promise((done) => setTimeout(done));
@@ -38,6 +47,15 @@ describe('FlightForm', () => {
   beforeEach(async () => {
     server.mockReset();
     vi.stubGlobal('fetch', server);
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    // The test browser can't open or close a dialog.
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+      this.dispatchEvent(new Event('close'));
+    };
     fixture = TestBed.createComponent(FlightForm);
     fixture.componentRef.setInput('token', 'the-token');
     fixture.componentRef.setInput('name', 'Jordan Rivera');
@@ -83,6 +101,22 @@ describe('FlightForm', () => {
     expect(shown.slice(0, 3)).toEqual(['Jordan Rivera', 'Sun, Jan 10, 2027', '2:30\u202fPM']);
   });
 
+  it('shows the confirmation number and whom to contact, and can be printed', async () => {
+    reply({ outcome: 'sent', reservationId: 'MR-12345678', confirmationNumber: 'FL-7K3M9QXP' });
+    type(DETAILS);
+    send();
+    await settle();
+    expect(page.querySelector('.summary')!.textContent).toContain('FL-7K3M9QXP');
+    expect(page.textContent).toContain(
+      'If your flight changes, please contact your reservation agent.',
+    );
+
+    const print = vi.fn();
+    vi.stubGlobal('print', print);
+    page.querySelector('button')!.click();
+    expect(print).toHaveBeenCalledOnce();
+  });
+
   it('says so when the details were sent but the link is still open', async () => {
     reply({ outcome: 'sent', linkClosed: false });
     type(DETAILS);
@@ -90,6 +124,7 @@ describe('FlightForm', () => {
     await settle();
     expect(page.textContent).toContain('You’re all set!');
     expect(page.textContent).toContain("couldn't be closed");
+    expect(page.textContent, 'it was never saved').not.toContain('Confirmation');
   });
 
   it.each([
@@ -125,10 +160,51 @@ describe('FlightForm', () => {
     expect(page.textContent).toContain('You’re all set!');
   });
 
-  it('checks the details first, and moves focus to the first problem', async () => {
-    type({ ...DETAILS, flightNumber: 'banana', numOfGuests: '0' });
+  it('shows the details to check, and sends nothing before Send is pressed', async () => {
+    type({ ...DETAILS, flightNumber: 'dl 1234', comments: 'Late arrival' });
+    review();
+    await settle();
+    expect(dialog().open).toBe(true);
+    for (const shown of ['Delta', 'DL1234', 'Late arrival']) {
+      expect(dialog().textContent).toContain(shown);
+    }
+    expect(server).not.toHaveBeenCalled();
+    expect(asksBeforeLeaving()).toBe(true);
+  });
+
+  it('goes back to the same details with Edit, then shows what changed', async () => {
+    const typed = { ...DETAILS, comments: 'Late arrival' };
+    type(typed);
+    review();
+    await settle();
+    press(EDIT);
+    await settle();
+    expect(dialog().open).toBe(false);
+    for (const [id, value] of Object.entries(typed)) expect(field(id).value, id).toBe(value);
+    expect(server).not.toHaveBeenCalled();
+
+    type({ numOfGuests: '3' });
+    reply({ outcome: 'sent' });
     send();
     await settle();
+    expect(JSON.parse(server.mock.calls[0][1]!.body as string).flight.numOfGuests).toBe(3);
+  });
+
+  it('ignores a double-click on Review that lands on Send', async () => {
+    type(DETAILS);
+    review();
+    clock += 499;
+    press(SEND);
+    await settle();
+    expect(server).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+  });
+
+  it('checks the details first, and moves focus to the first problem', async () => {
+    type({ ...DETAILS, flightNumber: 'banana', numOfGuests: '0' });
+    review();
+    await settle();
+    expect(dialog().open).toBe(false);
     expect(server).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(field('flightNumber'));
     expect(page.querySelectorAll('[aria-invalid="true"]')).toHaveLength(2);
@@ -149,6 +225,15 @@ describe('FlightForm', () => {
     send();
     await settle();
     expect(document.activeElement?.textContent).toContain('weren’t accepted');
+  });
+
+  it('refuses an arrival more than 30 days away, and says the last day allowed', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-19T12:00Z'));
+    type({ ...DETAILS, arrivalDate: '2027-10-02' });
+    review();
+    await settle();
+    expect(page.querySelector('#arrivalDate-error')!.textContent).toBe('Latest is Jan 19');
+    expect(dialog().open).toBe(false);
   });
 
   it('checks each field once the guest leaves it, then as they type', async () => {
@@ -229,7 +314,7 @@ describe('FlightForm', () => {
   });
 
   it('shows every missing field after a try at sending, without asking before leaving', async () => {
-    send();
+    review();
     await settle();
     expect(page.querySelectorAll('[aria-invalid="true"]')).toHaveLength(5);
     expect(document.activeElement).toBe(field('airline'));
@@ -246,11 +331,15 @@ describe('FlightForm', () => {
     expect(rejected).toHaveBeenCalledExactlyOnceWith('expired');
   });
 
-  it('sends once when submitted twice in the same instant', async () => {
+  it('sends once when Send is pressed twice in the same instant', async () => {
     reply({ outcome: 'sent' });
     type(DETAILS);
-    send();
-    send();
+    review();
+    clock += 500;
+    press(SEND);
+    press(SEND);
+    review(); // Nor can the form be opened for review while it is sending.
+    expect(dialog().open).toBe(false);
     await settle();
     expect(server).toHaveBeenCalledOnce();
   });

@@ -61,7 +61,10 @@ function takeToken(): string {
       }
       @case ('used') {
         <h2>Your flight details were already sent</h2>
-        <p>This link has been used, so there's nothing more to do.</p>
+        <p>
+          If your flight has changed, or you didn't send these details, please contact your
+          reservation agent.
+        </p>
       }
       @case ('expired') {
         <h2>This link has expired</h2>

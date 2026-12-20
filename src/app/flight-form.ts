@@ -1,8 +1,7 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { Component, inject, Injector, input, output, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import {
-  arrivalDates,
   flightProblem,
   MAX_GUESTS,
   validateFlight,
@@ -45,7 +44,13 @@ type Status =
   | { step: 'failed'; reason: Failure }
   // linkLeftOpen: the challenge endpoint has the details, but the server couldn't mark the link
   // used.
-  | { step: 'sent'; flight: FlightInfoPayload; reservationId?: string; linkLeftOpen: boolean };
+  | {
+      step: 'sent';
+      flight: FlightInfoPayload;
+      reservationId?: string;
+      confirmationNumber?: string;
+      linkLeftOpen: boolean;
+    };
 
 /** A form field checked by the shared rules as the guest types. Its error is `{ message }`. */
 const control = <T>(field: FlightField, value: T) =>
@@ -59,14 +64,30 @@ const control = <T>(field: FlightField, value: T) =>
 
 @Component({
   selector: 'app-flight-form',
-  imports: [AirlineField, Confetti, DatePipe, ReactiveFormsModule],
+  imports: [AirlineField, Confetti, DatePipe, NgTemplateOutlet, ReactiveFormsModule],
   host: { '(window:beforeunload)': 'warnIfUnsent($event)' },
   template: `
     @let now = status();
-    @if (now.step === 'sent') {
-      @let flight = now.flight;
+    <!-- The same details, to check before sending and on the confirmation. -->
+    <ng-template #details let-flight>
       <!-- UTC in and out, so the browser's own time zone never changes what the guest typed. -->
       @let arrival = flight.arrivalDate + 'T' + flight.arrivalTime + 'Z';
+      <dt>Arrival date</dt>
+      <dd>{{ arrival | date: 'EEE, MMM d, y' : 'UTC' }}</dd>
+      <dt>Arrival time</dt>
+      <dd>{{ arrival | date: 'shortTime' : 'UTC' }}</dd>
+      <dt>Airline</dt>
+      <dd>{{ flight.airline }}</dd>
+      <dt>Flight number</dt>
+      <dd>{{ flight.flightNumber }}</dd>
+      <dt>Guests</dt>
+      <dd>{{ flight.numOfGuests }}</dd>
+      @if (flight.comments) {
+        <dt>Comments</dt>
+        <dd>{{ flight.comments }}</dd>
+      }
+    </ng-template>
+    @if (now.step === 'sent') {
       <app-confetti />
       <h2>You’re all set!</h2>
       <p class="notice success" role="status">
@@ -79,33 +100,34 @@ const control = <T>(field: FlightField, value: T) =>
         </p>
       }
       <dl class="summary">
+        @if (now.confirmationNumber) {
+          <dt>Confirmation</dt>
+          <dd>{{ now.confirmationNumber }}</dd>
+        }
         <dt>Name</dt>
         <dd>{{ name() }}</dd>
         @if (now.reservationId) {
           <dt>Reservation ID</dt>
           <dd>{{ now.reservationId }}</dd>
         }
-        <dt>Arrival date</dt>
-        <dd>{{ arrival | date: 'EEE, MMM d, y' : 'UTC' }}</dd>
-        <dt>Arrival time</dt>
-        <dd>{{ arrival | date: 'shortTime' : 'UTC' }}</dd>
-        <dt>Airline</dt>
-        <dd>{{ flight.airline }}</dd>
-        <dt>Flight number</dt>
-        <dd>{{ flight.flightNumber }}</dd>
-        <dt>Guests</dt>
-        <dd>{{ flight.numOfGuests }}</dd>
-        @if (flight.comments) {
-          <dt>Comments</dt>
-          <dd>{{ flight.comments }}</dd>
-        }
+        <ng-container
+          [ngTemplateOutlet]="details"
+          [ngTemplateOutletContext]="{ $implicit: now.flight }"
+        />
       </dl>
+      <p class="after-summary">If your flight changes, please contact your reservation agent.</p>
+      <button type="button" (click)="print()">Print page</button>
     } @else {
       <p>Please enter your upcoming flight details.</p>
       @if (now.step === 'failed') {
         <p class="notice error" role="alert">{{ failureText[now.reason] }}</p>
       }
-      <form [formGroup]="form" (ngSubmit)="submit()" (focusout)="settleFlightNumber()" novalidate>
+      <form
+        [formGroup]="form"
+        (ngSubmit)="review(dialog)"
+        (focusout)="settleFlightNumber()"
+        novalidate
+      >
         <label for="airline">Airline</label>
         <app-airline-field [control]="form.controls.airline" [invalid]="!!problem('airline')" />
         <div class="help">
@@ -138,11 +160,10 @@ const control = <T>(field: FlightField, value: T) =>
         <div class="pair">
           <div>
             <label for="arrivalDate">Arrival date</label>
-            <!-- No min: Firefox would fill its calendar with gray blocks. Past dates get an error. -->
+            <!-- No min or max: Firefox would fill its calendar with gray blocks. Such dates get an error. -->
             <input
               id="arrivalDate"
               type="date"
-              [max]="lastDate"
               formControlName="arrivalDate"
               [attr.aria-invalid]="!!problem('arrivalDate')"
               aria-describedby="arrival-hint arrivalDate-error"
@@ -200,9 +221,27 @@ const control = <T>(field: FlightField, value: T) =>
 
         <!-- Looks disabled until every field is valid, but pressing it still shows what's missing. -->
         <button type="submit" [attr.aria-disabled]="now.step === 'sending' || form.invalid">
-          {{ now.step === 'sending' ? 'Sending…' : 'Send flight details' }}
+          {{ now.step === 'sending' ? 'Sending…' : 'Review details' }}
         </button>
       </form>
+
+      <!-- Closing it, with Edit or the Esc key, goes back to the form as it was. -->
+      <dialog #dialog aria-labelledby="review-title" (close)="reviewing.set(undefined)">
+        <!-- Focus starts here, not on a button, so holding Enter can't press one. -->
+        <h2 id="review-title" tabindex="-1" autofocus>Check your details</h2>
+        @if (reviewing(); as flight) {
+          <dl class="summary">
+            <ng-container
+              [ngTemplateOutlet]="details"
+              [ngTemplateOutletContext]="{ $implicit: flight }"
+            />
+          </dl>
+        }
+        <div class="pair">
+          <button type="button" (click)="dialog.close()">Edit</button>
+          <button type="button" class="main" (click)="send(dialog)">Send flight details</button>
+        </div>
+      </dialog>
     }
   `,
 })
@@ -219,7 +258,6 @@ export class FlightForm {
   private readonly injector = inject(Injector);
   protected readonly maxGuests = MAX_GUESTS;
   protected readonly shortName = shortName;
-  protected readonly lastDate = arrivalDates().max;
   protected readonly failureText = FAILURE_TEXT;
 
   protected readonly form = new FormGroup({
@@ -232,6 +270,9 @@ export class FlightForm {
   });
 
   protected readonly status = signal<Status>({ step: 'editing' });
+  /** The checked details, while the guest looks them over before sending. */
+  protected readonly reviewing = signal<FlightInfoPayload | undefined>(undefined);
+  private reviewingSince = 0;
 
   constructor() {
     const { airline, flightNumber } = this.form.controls;
@@ -283,16 +324,30 @@ export class FlightForm {
       : '';
   }
 
-  protected async submit() {
+  /** Shows the details to look over, once they pass the checks. Nothing is sent yet. */
+  protected review(dialog: HTMLDialogElement) {
     // The button still works while it looks disabled, so a second press can arrive.
     if (this.status().step === 'sending') return;
-    this.settleFlightNumber(); // Enter sends without leaving the field.
+    this.settleFlightNumber(); // Enter submits without leaving the field.
     // The same rules the server applies, checked again in case the day has changed since.
     const checked = validateFlight(this.form.getRawValue());
     if ('errors' in checked) {
       this.showErrors(checked.errors);
       return;
     }
+    this.reviewing.set(checked.flight);
+    this.reviewingSince = performance.now();
+    dialog.showModal();
+  }
+
+  /** Sends exactly what the guest just looked over. */
+  protected async send(dialog: HTMLDialogElement) {
+    const flight = this.reviewing();
+    if (!flight) return; // A second press, when it's already on its way.
+    // Send can open right under a double-click on Review, before the guest has seen the details.
+    if (performance.now() - this.reviewingSince < 500) return;
+    this.reviewing.set(undefined);
+    dialog.close();
     this.status.set({ step: 'sending' });
     try {
       const { status: code, data } = await postJson<{
@@ -300,8 +355,9 @@ export class FlightForm {
         errors?: FlightErrors;
         state?: LinkState;
         reservationId?: string;
+        confirmationNumber?: string;
         linkClosed?: boolean;
-      }>('/api/flight', { token: this.token(), flight: checked.flight });
+      }>('/api/flight', { token: this.token(), flight });
       if (code === 403 && data?.state) {
         this.status.set({ step: 'editing' });
         this.linkRejected.emit(data.state);
@@ -311,8 +367,9 @@ export class FlightForm {
       } else if (code === 200 && data?.outcome === 'sent') {
         this.status.set({
           step: 'sent',
-          flight: checked.flight,
+          flight,
           reservationId: data.reservationId,
+          confirmationNumber: data.confirmationNumber,
           linkLeftOpen: data.linkClosed === false,
         });
         this.sent.emit();
@@ -326,6 +383,10 @@ export class FlightForm {
     } catch {
       this.showFailure('problem');
     }
+  }
+
+  protected print() {
+    window.print();
   }
 
   private showFailure(reason: Failure) {

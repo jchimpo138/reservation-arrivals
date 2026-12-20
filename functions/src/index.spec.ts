@@ -125,6 +125,9 @@ function givenLink(invitation: Partial<Invitation> = {}, reservation: Partial<Re
   });
 }
 
+/** The confirmation number our server makes up; the challenge endpoint never gets it. */
+const CONFIRMATION = expect.stringMatching(/^FL-[2-9A-HJKMNP-Z]{8}$/);
+
 const statusOfLink = () => (fake.docs.get(INVITATION_PATH) as Invitation | undefined)?.status;
 
 /** Calls a handler with a POST and returns the reply's status and JSON body. */
@@ -220,7 +223,7 @@ describe('submitFlight', () => {
     fake.sendToChallenge.mockResolvedValue('sent');
     expect(await post(submitFlight, { token: TOKEN, flight: FLIGHT })).toEqual({
       status: 200,
-      data: { outcome: 'sent', reservationId: 'res-1' },
+      data: { outcome: 'sent', reservationId: 'res-1', confirmationNumber: CONFIRMATION },
     });
     expect(fake.sendToChallenge).toHaveBeenCalledExactlyOnceWith(
       FLIGHT,
@@ -234,6 +237,7 @@ describe('submitFlight', () => {
       checkinDate: inDays(40),
       ...FLIGHT,
       comments: null,
+      confirmationNumber: CONFIRMATION,
     });
   });
 
@@ -246,6 +250,14 @@ describe('submitFlight', () => {
       reservationId: 'res-2',
     });
     expect(fake.sendToChallenge.mock.calls[0][0]).toEqual(FLIGHT);
+  });
+
+  it('shows the guest the confirmation number that was saved', async () => {
+    givenLink();
+    fake.sendToChallenge.mockResolvedValue('sent');
+    const { data } = await post(submitFlight, { token: TOKEN, flight: FLIGHT });
+    const { confirmationNumber } = fake.docs.get('reservations/res-1') as Reservation;
+    expect(data).toMatchObject({ confirmationNumber });
   });
 
   it('only wakes the challenge endpoint up when there is no flight, without using up a try', async () => {
@@ -300,6 +312,7 @@ describe('submitFlight', () => {
       expect((await post(submitFlight, { token: TOKEN, flight: FLIGHT })).data).toEqual({
         outcome: 'sent',
         reservationId: 'res-1',
+        confirmationNumber: CONFIRMATION,
       });
       expect(statusOfLink()).toBe('used');
     },
@@ -394,6 +407,14 @@ describe('submitFlight', () => {
     expect(reply.data).toEqual({ errors: { numOfGuests: expect.any(String) } });
     expect(fake.sendToChallenge).not.toHaveBeenCalled();
     expect(statusOfLink()).toBe('active');
+  });
+
+  it('never sends text that Firestore cannot save, which would leave the link open', async () => {
+    givenLink();
+    const flight = { ...FLIGHT, comments: '\ud800' };
+    expect((await post(submitFlight, { token: TOKEN, flight })).status).toBe(400);
+    expect(fake.sendToChallenge).not.toHaveBeenCalled();
+    expect(fake.docs.get(INVITATION_PATH)).not.toHaveProperty('attempts');
   });
 
   it('says the details were sent when the challenge endpoint has them but saving that fails', async () => {
