@@ -1,5 +1,7 @@
 # Reservation Arrivals
 
+[![Tests](https://github.com/jchimpo138/reservation-arrivals/actions/workflows/tests.yml/badge.svg)](https://github.com/jchimpo138/reservation-arrivals/actions/workflows/tests.yml)
+
 A guest with an upcoming trip opens a personal link, enters their arrival flight, and the details
 are sent to the challenge endpoint, the flight-info test API provided for this assignment.
 
