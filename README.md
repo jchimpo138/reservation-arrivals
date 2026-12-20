@@ -8,11 +8,18 @@ are sent to the challenge endpoint, the flight-info test API provided for this a
 **Live demo:** <https://mrg-flight-info.web.app>
 
 Built with Angular, Firebase Hosting, Cloud Functions, Firestore and Firebase Authentication.
+Styled after `mrgvacationpackages.com`: its green, Oswald and Lato.
+
+| 1. Tester creates a link | 2. Guest enters flight |
+| :---: | :---: |
+| ![Tester page with generated magic link and database record](docs/screenshots/01-tester-link.png) | ![Guest flight form pre-filled with check-in date](docs/screenshots/02-flight-form.png) |
+| **3. Guest reviews details** | **4. Confirmation saved** |
+| ![Check your details review dialog](docs/screenshots/03-review-dialog.png) | ![Flight details received confirmation page](docs/screenshots/04-confirmation.png) |
 
 ## Try it
 
-1. Open the [tester page](https://mrg-flight-info.web.app/tester) and sign in. The sign-in is shared
-   privately.
+1. Open the [tester page](https://mrg-flight-info.web.app/tester) and sign in. The sign-in is in the
+   email I sent with this repo.
 2. Press **Create magic link** and open the link. This stands in for the email a guest would get.
 3. Fill in the flight form, check the details and send them.
 
@@ -25,10 +32,12 @@ I first built a version with full guest accounts. But Monster Reservations' CRM 
 the guest and have their email address, so an account adds steps without adding much proof of who
 they are. A link to a one-time form fits the real workflow better.
 
-The tradeoff is that anyone holding the link can use it. On a shared computer, that includes anyone
-who finds the link in the browser's history. So each link works for one successful submission, stops
-working after check-in day, and opens to just the guest's name, their check-in date and an empty
-form. The reservation ID appears only on the confirmation, after a flight is sent.
+The tradeoff is that anyone holding the link can use it—including someone on a shared computer who
+finds it in browser history. So each link works for one successful submission and stops working
+after check-in day. Because the link goes out 7 days before an international trip for resort pickup,
+it opens to the guest's name, their check-in date, and `arrivalDate` pre-filled from check-in (with
+a gentle heads-up if they pick another day, such as a flight landing after midnight). The reservation
+ID appears only on the confirmation, after a flight is sent.
 
 ## How it works
 
@@ -77,6 +86,31 @@ flowchart LR
 - **Browsers can't touch the database.** Firestore's rules refuse everyone except the server.
 - **Slow starts are shortened.** The API can take over 10 seconds to wake after a quiet spell, so
   opening a link wakes it while the guest fills in the form.
+- **Bounded Blaze cost.** Firebase Hosting and Firestore fit within free-tier limits; Cloud
+  Functions requires the Blaze pay-as-you-go plan, so `maxInstances: 5`, a 500-link cap, and a
+  20-try limit per link keep demo usage bounded.
+
+## Where the token lives
+
+- **Not hardcoded, and not in Angular's `environment.ts`:** Anything in the frontend bundle is
+  visible to every browser, so the Angular app never sees the API token.
+- **Stored in Google Secret Manager:** `FLIGHT_API_TOKEN` is bound via `defineSecret` only to
+  `submitFlight`, which attaches it server-side when forwarding the validated payload.
+- **Committed `.env` files hold no secrets:** `functions/.env.*` only contains public/non-secret
+  settings (`APP_URL`, `CANDIDATE_NAME`, and `TESTER_UIDS`). Local testing uses a git-ignored
+  `functions/.secret.local`.
+
+## What the challenge endpoint actually does
+
+Testing the challenge endpoint directly showed that it returns `200` with body `true` for a `GET`,
+an empty body, or a request missing `Content-Type: application/json`, so the app can’t treat
+`true` on its own as proof the details were received. Only a `POST` with `Content-Type:
+application/json` and a non-empty body checks the token (`401`) and the required fields (`422` when
+one is missing, empty or `0`).
+
+Because of that, `submitFlight` sends a `POST` with `Content-Type: application/json` and a full
+validated `FlightInfoPayload`, disables redirects (`redirect: 'manual'`, since a followed redirect
+turns a `POST` into a `GET`), and only marks a link used on an exact `200` + `true` reply.
 
 ## Where things are
 
