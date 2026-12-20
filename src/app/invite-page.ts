@@ -59,6 +59,7 @@ function takeToken(): string {
         <app-flight-form
           [token]="token"
           [name]="name()"
+          [checkinDate]="checkinDate()"
           (linkRejected)="show($event)"
           (sent)="sent.set(true)"
         />

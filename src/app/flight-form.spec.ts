@@ -263,7 +263,7 @@ describe('FlightForm', () => {
     field('flightNumber').dispatchEvent(new Event('blur'));
     await settle();
     expect(page.querySelector('[role="status"]')?.textContent).toContain(
-      'Delta usually uses DL. Is this right?',
+      'Delta usually uses DL—please double-check.',
     );
     send();
     await settle();
@@ -367,5 +367,27 @@ describe('FlightForm', () => {
     send();
     await settle();
     expect(asksBeforeLeaving(), 'sent').toBe(false);
+  });
+
+  it('pre-fills arrivalDate from checkinDate, shows a heads-up if changed, and still allows it', async () => {
+    const checkin = inDays(7);
+    fixture.componentRef.setInput('checkinDate', checkin);
+    await fixture.whenStable();
+    expect(field('arrivalDate').value).toBe(checkin);
+    expect(asksBeforeLeaving(), 'untouched pre-fill does not warn').toBe(false);
+    expect(page.querySelector('#arrival-hint')!.parentElement!.textContent).not.toContain(
+      'resort pickup',
+    );
+
+    type({ ...DETAILS, arrivalDate: inDays(10) });
+    await settle();
+    expect(asksBeforeLeaving(), 'edited pre-fill warns').toBe(true);
+    expect(page.querySelector('#arrival-hint')!.parentElement!.textContent).toContain(
+      'Please confirm: resort pickup is typically on your check-in date.',
+    );
+
+    review();
+    await settle();
+    expect(dialog().open).toBe(true);
   });
 });

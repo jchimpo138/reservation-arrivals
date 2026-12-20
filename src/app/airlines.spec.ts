@@ -65,7 +65,7 @@ describe('codeMismatch', () => {
     ['Hawaiian', 'AA123'],
     ['VivaAerobus', 'Y4123'],
   ])('questions %s with %s', (airline, flightNumber) => {
-    expect(codeMismatch(airline, flightNumber)).toContain('Is this right?');
+    expect(codeMismatch(airline, flightNumber)).toContain('please double-check.');
   });
 
   it.each([

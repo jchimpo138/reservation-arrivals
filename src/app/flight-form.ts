@@ -1,5 +1,5 @@
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
-import { Component, inject, Injector, input, output, signal } from '@angular/core';
+import { Component, effect, inject, Injector, input, output, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import {
   flightProblem,
@@ -197,6 +197,7 @@ const control = <T>(field: FlightField, value: T) =>
         </div>
         <div class="help">
           <p class="hint" id="arrival-hint">Use the local date and time when you land.</p>
+          <p class="heads-up" role="status">{{ dateMismatch() }}</p>
         </div>
 
         <label for="numOfGuests">Number of guests</label>
@@ -261,6 +262,8 @@ export class FlightForm {
   readonly token = input.required<string>();
   /** The guest's name from the reservation, shown on the confirmation. */
   readonly name = input.required<string>();
+  /** The reservation's check-in date (YYYY-MM-DD), used to pre-fill arrivalDate. */
+  readonly checkinDate = input('');
   /** The link can no longer be used (for example it expired while the form was open). */
   readonly linkRejected = output<LinkState>();
   /** The details were sent, and the confirmation is showing. */
@@ -286,10 +289,18 @@ export class FlightForm {
   private reviewingSince = 0;
 
   constructor() {
-    const { airline, flightNumber } = this.form.controls;
+    const { airline, flightNumber, arrivalDate } = this.form.controls;
     // Fills in the airline's code, but never touches a flight number that has its digits.
     airline.valueChanges.subscribe((name) => {
       if (hasNoNumber(flightNumber.value)) flightNumber.setValue(codeOf(name));
+    });
+    // Pre-fills arrivalDate with the reservation's check-in date unless the guest already edited it.
+    effect(() => {
+      const day = this.checkinDate();
+      if (day && !arrivalDate.dirty) {
+        arrivalDate.setValue(day, { emitEvent: false });
+        arrivalDate.updateValueAndValidity({ emitEvent: false });
+      }
     });
   }
 
@@ -320,10 +331,9 @@ export class FlightForm {
    * of tries: they can't be sent, and browsers would also ask when the guest taps the agent's number.
    */
   protected warnIfUnsent(event: Event) {
-    const typed = Object.values(this.form.getRawValue()).some((value) => value);
     const now = this.status();
     const done = now.step === 'sent' || (now.step === 'failed' && now.reason === 'limit');
-    if (typed && !done) event.preventDefault();
+    if (this.form.dirty && !done) event.preventDefault();
   }
 
   /** What to say under a field: nothing until the guest has left it, or tried to send. */
@@ -338,6 +348,14 @@ export class FlightForm {
     return flightNumber.touched && flightNumber.valid
       ? codeMismatch(airline.value, flightNumber.value)
       : '';
+  }
+
+  /** Asks when the guest picks an arrival date other than their check-in day. */
+  protected dateMismatch(): string {
+    const checkin = this.checkinDate();
+    const { arrivalDate } = this.form.controls;
+    if (!checkin || !arrivalDate.valid || arrivalDate.value === checkin) return '';
+    return 'Please confirm: resort pickup is typically on your check-in date.';
   }
 
   /** Shows the details to look over, once they pass the checks. Nothing is sent yet. */

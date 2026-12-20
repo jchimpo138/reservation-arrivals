@@ -122,6 +122,6 @@ export function codeMismatch(airline: string, flightNumber: string): string {
   // IATA codes can include a digit, like B6 or F9.
   const code = /^[A-Z0-9]{2}(?=[\s\p{Pd}]*\d)/u.exec(flightNumber.trim().toUpperCase())?.[0];
   return known && code && code !== known.iata && code !== known.alsoUses
-    ? `${shortName(known)} usually uses ${known.iata}. Is this right?`
+    ? `${shortName(known)} usually uses ${known.iata}—please double-check.`
     : '';
 }

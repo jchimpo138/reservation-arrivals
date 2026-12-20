@@ -113,7 +113,7 @@ function givenLink(invitation: Partial<Invitation> = {}, reservation: Partial<Re
   fake.docs.set('customers/C-1001', { name: 'Jordan Rivera', email: 'guest1@example.test' });
   fake.docs.set('reservations/res-1', {
     customerId: 'C-1001',
-    checkinDate: inDays(40),
+    checkinDate: inDays(30),
     ...BLANK_FLIGHT,
     ...reservation,
   });
@@ -180,7 +180,7 @@ describe('checkInvitation', () => {
     const before = structuredClone([...fake.docs]);
     expect(await post(checkInvitation, { token: TOKEN })).toEqual({
       status: 200,
-      data: { state: 'ok', name: 'Jordan Rivera', checkinDate: inDays(40) },
+      data: { state: 'ok', name: 'Jordan Rivera', checkinDate: inDays(30) },
     });
     expect([...fake.docs]).toEqual(before);
   });
@@ -191,7 +191,7 @@ describe('checkInvitation', () => {
     expect((await post(checkInvitation, { token: TOKEN })).data).toEqual({
       state: 'ok',
       name: 'Jordan Rivera',
-      checkinDate: inDays(40),
+      checkinDate: inDays(30),
     });
     expect(statusOfLink()).toBe('active');
   });
@@ -234,7 +234,7 @@ describe('submitFlight', () => {
     // The blanks in the reservation are filled in; the rest stays as it was.
     expect(fake.docs.get('reservations/res-1')).toEqual({
       customerId: 'C-1001',
-      checkinDate: inDays(40),
+      checkinDate: inDays(30),
       ...FLIGHT,
       comments: null,
       confirmationNumber: CONFIRMATION,
