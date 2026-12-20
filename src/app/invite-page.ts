@@ -1,10 +1,11 @@
+import { DatePipe } from '@angular/common';
 import { Component, inject, Injector, signal } from '@angular/core';
 import { FlightForm } from './flight-form';
 import { focusOn } from './focus-on';
 import { postJson } from './post-json';
 
 /** Why a link can't be used, as the server reports it (see invitationState). */
-export type LinkState = 'invalid' | 'used' | 'expired' | 'replaced' | 'closed';
+export type LinkState = 'invalid' | 'used' | 'expired' | 'closed';
 type View = 'no-link' | 'checking' | 'failed' | 'ok' | LinkState;
 
 const SAVED_TOKEN = 'invitation-token';
@@ -26,7 +27,7 @@ function takeToken(): string {
 
 @Component({
   selector: 'app-invite-page',
-  imports: [FlightForm],
+  imports: [DatePipe, FlightForm],
   // Another link opened in this tab changes only the part after #, which doesn't load the page again.
   host: { '(window:hashchange)': 'onHashChange()' },
   template: `
@@ -47,6 +48,9 @@ function takeToken(): string {
       @case ('ok') {
         @if (!sent()) {
           <h2>Welcome, {{ name() }}</h2>
+          <p>
+            You check in on <strong>{{ checkinDate() | date: 'EEE, MMM d, y' }}</strong>.
+          </p>
         }
         <app-flight-form
           [token]="token"
@@ -62,10 +66,6 @@ function takeToken(): string {
       @case ('expired') {
         <h2>This link has expired</h2>
         <p>Please contact your reservation agent for a new link.</p>
-      }
-      @case ('replaced') {
-        <h2>A newer link was sent</h2>
-        <p>Please open the most recent invitation link in your email.</p>
       }
       @case ('closed') {
         <h2>Flight details can't be added for this reservation</h2>
@@ -85,6 +85,7 @@ export class InvitePage {
 
   protected readonly view = signal<View>(this.token ? 'checking' : 'no-link');
   protected readonly name = signal('');
+  protected readonly checkinDate = signal('');
   /** The form shows its own heading once the details are sent. */
   protected readonly sent = signal(false);
 
@@ -105,14 +106,17 @@ export class InvitePage {
   protected async check() {
     this.view.set('checking');
     try {
-      const { status, data } = await postJson<{ state: 'ok' | LinkState; name?: string }>(
-        '/api/invitation',
-        { token: this.token },
-      );
+      const { status, data } = await postJson<{
+        state: 'ok' | LinkState;
+        name?: string;
+        checkinDate?: string;
+      }>('/api/invitation', { token: this.token });
       if (status !== 200 || !data?.state) throw new Error(`invitation ${status}`);
       this.name.set(data.name ?? '');
+      this.checkinDate.set(data.checkinDate ?? '');
       this.show(data.state);
-      // With no flight, this only wakes up the server and MRG while the guest fills in the form.
+      // With no flight, this only wakes up the server and the challenge endpoint while the guest
+      // fills in the form.
       if (data.state === 'ok') postJson('/api/flight', { token: this.token }).catch(() => null);
     } catch {
       this.show('failed');

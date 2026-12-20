@@ -11,7 +11,7 @@ submission is then a **real one**.
 Without it, don't expect local submissions to succeed. The Functions emulator may also try Google
 Secret Manager and get a permission error for the demo project.
 
-Opening a working guest link sends MRG an empty wake-up request, even locally.
+Opening a working guest link sends the challenge endpoint an empty wake-up request, even locally.
 
 ## Setting up a Firebase project
 
@@ -25,65 +25,59 @@ Opening a working guest link sends MRG an empty wake-up request, even locally.
 
    ```
    APP_URL=<site's https address>
-   CANDIDATE_NAME=<your name, as MRG should see it>
-   TEST_RESERVATIONS=test-1,test-2
+   CANDIDATE_NAME=<your name, as the challenge endpoint should see it>
    TESTER_UIDS=<tester user ID>
    ```
 
-6. Run `firebase functions:secrets:set FLIGHT_API_TOKEN --project <project-id>` and paste the MRG
-   token when asked.
-7. Create each test reservation with the [issue script](#issuing-a-link-yourself), using made-up
-   details and an arrival date months ahead. Issue them again when that date passes.
+6. Run `firebase functions:secrets:set FLIGHT_API_TOKEN --project <project-id>` and paste
+   the challenge endpoint's token when asked.
+7. [Load the made-up guests](#loading-the-guests). The tester page only picks reservations whose
+   flight is blank.
 8. Run `firebase deploy --project <project-id>`, which builds the app first. On a new project the
    first deploy stops before releasing the site: run
    `firebase functions:artifacts:setpolicy --project <project-id> --location us-central1`, then
    deploy again.
 9. Sign in at `<site-url>/tester`, create a link and open it.
 
-The tester page creates at most about 500 links across `TEST_RESERVATIONS`. Listing new test
-reservations starts the count again.
+The tester page stops creating links once about 500 invitations exist.
 
 The security headers, including the Content Security Policy, are in
 [firebase.json](../firebase.json). Anything new the pages load from another site has to be allowed
 there. The policy blocks the Auth emulator, so sign in to the local tester page on port 4300, not 5200.
 
-## Issuing a link yourself
+## Loading the guests
 
-This script creates or updates a reservation and prints one link for it, replacing any link for that
-reservation that still works. It's a dry run unless you add `--write`.
+This script adds the 180 made-up customers and their 200 reservations to the demo user database. It
+only adds what is missing, so it never changes a record that is already there or erases a flight.
+It's a dry run unless you add `--write`.
 
 ```sh
-# From the functions folder, after npm run build
-node lib/functions/src/issue.js --project <id> --reservation res-2001 \
-  --name "Jordan Rivera" --email guest@example.com --arrival 2027-01-10 --write
-
-# New link for an existing reservation
-node lib/functions/src/issue.js --project <id> --reservation res-2001 --write
+npm --prefix functions run load-guests -- --project <project-id>           # shows what it would add
+npm --prefix functions run load-guests -- --project <project-id> --write   # adds them
 ```
 
-Run it with `node`, as above: on Windows, `npm run issue` mangles names with spaces.
-
-- `--name`, `--email` and `--arrival` go together. Also: `--not-eligible` and `--user <id>`
-  (default `user-<reservation>`).
-- A `demo-` project always uses the emulator. A real project needs an https `APP_URL` in its `.env`
-  file and `gcloud auth application-default login`, and is refused while `FIRESTORE_EMULATOR_HOST`
-  is set.
-- Don't use it on a test reservation while testers hold links for it.
-- The link works like a password: send it privately, and only to its guest.
+A `demo-` project always uses the emulator. A real project needs
+`gcloud auth application-default login`, and is refused while `FIRESTORE_EMULATOR_HOST` is set.
+Locally, `seed` already loads them.
 
 ## Functions and data
 
-| Function            | Path              | What it does                                  |
-| ------------------- | ----------------- | --------------------------------------------- |
-| `checkInvitation`   | `/api/invitation` | Says what a link can do, and the guest's name |
-| `generateMagicLink` | `/api/magic-link` | Creates a link for a signed-in tester         |
-| `submitFlight`      | `/api/flight`     | Checks flight details and sends them to MRG   |
+| Function            | Path              | What it does                                                     |
+| ------------------- | ----------------- | ---------------------------------------------------------------- |
+| `checkInvitation`   | `/api/invitation` | Says what a link can do, and the guest's name and check-in day   |
+| `generateMagicLink` | `/api/magic-link` | Creates a link for a signed-in tester, with check-in a week away |
+| `submitFlight`      | `/api/flight`     | Checks flight details and sends them to the challenge endpoint   |
 
-Firestore has two collections:
+The demo user database, in Firestore, stands in for Monster Reservations' CRM. It has three
+collections:
 
-- `reservations/{reservationId}`: `name`, `userId`, `email`, `arrivalDate`, `eligible`
-- `invitations/{tokenHash}`: `reservationId`, `expiresAt`, `status` (`active`, `used` or
-  `replaced`), and once details are sent with it, `attempts` and `sendingUntil`
+- `customers/{customerId}`: `name` and `email`. A customer can have several reservations.
+- `reservations/{reservationId}`: `customerId` and `checkinDate`, plus the flight: `airline`,
+  `flightNumber`, `arrivalDate`, `arrivalTime`, `numOfGuests` and `comments`. The flight fields are
+  `null` until the challenge endpoint confirms it received them.
+- `invitations/{tokenHash}`: `reservationId`, `expiresAt`, `status` (`active` or `used`), and once
+  details are sent with it, `attempts` and `sendingUntil`
 
-A link that can't be used is `invalid`, `used`, `expired`, `replaced` (a newer link was issued) or
-`closed` (the reservation isn't eligible, or its arrival date has passed).
+A link works through the end of check-in day. One that can't be used is `invalid`, `used` (the
+guest's flight was already sent), `expired` or `closed` (check-in day is over, or there's no such
+reservation).

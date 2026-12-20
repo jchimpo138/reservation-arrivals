@@ -1,30 +1,55 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Timestamp } from 'firebase-admin/firestore';
-import { arrivalDates } from '../../shared/flight-validation';
+import { arrivalDates, type FlightInfoPayload } from '../../shared/flight-validation';
 
-/** A simulated MRG reservation: reservations/{reservationId}. */
-export interface Reservation {
+/** The flight details a reservation is missing until the guest sends them: null means blank. */
+export type SavedFlight = {
+  [Field in keyof Required<FlightInfoPayload>]: Required<FlightInfoPayload>[Field] | null;
+};
+
+export const BLANK_FLIGHT: SavedFlight = {
+  airline: null,
+  flightNumber: null,
+  arrivalDate: null,
+  arrivalTime: null,
+  numOfGuests: null,
+  comments: null,
+};
+
+// The demo user database stands in for Monster Reservations' CRM. Everyone in it is made up.
+
+/** customers/{customerId}. A customer can have several reservations. */
+export interface Customer {
   name: string; // shown to the guest in the welcome
-  userId: string;
   email: string;
-  arrivalDate: string; // YYYY-MM-DD
-  eligible: boolean;
+}
+
+/** reservations/{reservationId}. */
+export interface Reservation extends SavedFlight {
+  customerId: string;
+  checkinDate: string; // YYYY-MM-DD. The flight can arrive on another day.
 }
 
 /** invitations/{tokenHash}. The raw token is never stored, only its hash. */
 export interface Invitation {
   reservationId: string;
   expiresAt: Timestamp;
-  status: 'active' | 'used' | 'replaced';
-  /** How many times details were sent to MRG with it. Missing: none. */
+  status: 'active' | 'used';
+  /** How many times details were sent to the challenge endpoint with it. Missing: none. */
   attempts?: number;
   /** Set while details are being sent, so a second copy is refused. */
   sendingUntil?: Timestamp | null;
 }
 
-const VALID_DAYS = 7;
+/** How long before check-in the guest is emailed their link. */
+const EMAILED_DAYS_BEFORE = 7;
+/** One day more, so the link still works through the whole check-in day. */
+const VALID_DAYS = EMAILED_DAYS_BEFORE + 1;
 const DAY_MS = 86_400_000;
-/** The most times one link can send details to MRG, so it can't be used to flood it. */
+/**
+ * The most times one link can send details to the challenge endpoint, so it can't be used to flood
+ * it.
+ */
 export const MAX_ATTEMPTS = 20;
 /** As long as submitFlight can run, so a send that crashed stops blocking the link after it. */
 const SENDING_MS = 60_000;
@@ -44,13 +69,21 @@ export function newInvitation(reservationId: string, now = Date.now()) {
   return { token, id: hashToken(token), invitation };
 }
 
-/** Whether the reservation still takes flight details: eligible, and the arrival day isn't over everywhere. */
+/** The check-in day (YYYY-MM-DD) of a guest who is emailed now, going by the date in US Eastern time. */
+export function checkinDateFor(now = Date.now()): string {
+  const checkin = new Date(now + EMAILED_DAYS_BEFORE * DAY_MS);
+  return checkin.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+}
+
+/** Whether the reservation is waiting for a flight: none yet, and check-in day isn't over everywhere. */
 export function isOpen(reservation: Reservation | undefined, now = Date.now()): boolean {
-  return !!reservation?.eligible && reservation.arrivalDate >= arrivalDates(now).min;
+  return (
+    !!reservation && !reservation.flightNumber && reservation.checkinDate >= arrivalDates(now).min
+  );
 }
 
 /** What a link can do. Only `ok` lets the guest see the form and send flight details. */
-export type InvitationState = 'ok' | 'invalid' | 'used' | 'expired' | 'replaced' | 'closed';
+export type InvitationState = 'ok' | 'invalid' | 'used' | 'expired' | 'closed';
 
 /** Checks a link: it must exist and be active, unexpired, and for a reservation that is open. */
 export function invitationState(
@@ -59,16 +92,18 @@ export function invitationState(
   now = Date.now(),
 ): InvitationState {
   if (!invitation) return 'invalid';
-  if (invitation.status === 'used' || invitation.status === 'replaced') return invitation.status;
+  if (invitation.status === 'used') return 'used';
   if (invitation.status !== 'active') return 'invalid';
+  if (reservation?.flightNumber) return 'used'; // Sent with another link.
   if (invitation.expiresAt.toMillis() <= now) return 'expired';
   if (!isOpen(reservation, now)) return 'closed';
   return 'ok';
 }
 
 /**
- * Whether a link can send details to MRG right now, and if so, the changes that claim it. Read and
- * write in one transaction, so two copies sent at the same moment can't both claim it.
+ * Whether a link can send details to the challenge endpoint right now, and if so, the changes that
+ * claim it. Read and write in one transaction, so two copies sent at the same moment can't both
+ * claim it.
  */
 export function claimSend(
   invitation: Invitation | undefined,
@@ -88,7 +123,7 @@ export function claimSend(
   };
 }
 
-/** The IDs in a comma-separated setting such as `test-1, test-2` (TEST_RESERVATIONS, TESTER_UIDS). */
+/** The IDs in a comma-separated setting such as `uid-1, uid-2` (TESTER_UIDS). */
 export function listSetting(setting: string): string[] {
   return setting
     .split(',')
@@ -96,12 +131,16 @@ export function listSetting(setting: string): string[] {
     .filter(Boolean);
 }
 
-/** A random one of the candidates that is still open (see isOpen), or null if none is. */
-export function pickOpenReservation(
-  candidates: { id: string; reservation: Reservation | undefined }[],
-  now = Date.now(),
+/**
+ * A random one of these reservations, or null if there are none. One that already has a link is
+ * picked only when they all do, so testers don't share a guest.
+ */
+export function pickReservation(
+  ids: string[],
+  invited: Set<string>,
   random = Math.random,
 ): string | null {
-  const open = candidates.filter(({ reservation }) => isOpen(reservation, now));
-  return open.length ? open[Math.floor(random() * open.length)].id : null;
+  const uninvited = ids.filter((id) => !invited.has(id));
+  const choices = uninvited.length ? uninvited : ids;
+  return choices[Math.floor(random() * choices.length)] ?? null;
 }

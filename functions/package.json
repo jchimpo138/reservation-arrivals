@@ -9,7 +9,7 @@
     "build": "tsc",
     "seed": "tsc && node lib/functions/src/seed.js",
     "test": "vitest run",
-    "issue": "tsc && node lib/functions/src/issue.js"
+    "load-guests": "tsc && node lib/functions/src/load-guests.js"
   },
   "dependencies": {
     "firebase-admin": "^14.7.0",

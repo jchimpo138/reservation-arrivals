@@ -1,12 +1,14 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { describe, expect, it } from 'vitest';
 import {
+  BLANK_FLIGHT,
+  checkinDateFor,
   claimSend,
   hashToken,
   invitationState,
   isOpen,
   newInvitation,
-  pickOpenReservation,
+  pickReservation,
   listSetting,
   MAX_ATTEMPTS,
   type Invitation,
@@ -36,9 +38,9 @@ describe('newInvitation', () => {
     expect(invitation.status).toBe('active');
   });
 
-  it('expires exactly seven days after it is issued', () => {
+  it('expires eight days after it is issued, a day after check-in', () => {
     const { invitation } = newInvitation('res-1001', NOW);
-    expect(invitation.expiresAt.toMillis()).toBe(NOW + 7 * DAY_MS);
+    expect(invitation.expiresAt.toMillis()).toBe(NOW + 8 * DAY_MS);
   });
 });
 
@@ -50,30 +52,29 @@ describe('hashToken', () => {
   });
 });
 
+const reservation: Reservation = {
+  customerId: 'C-1001',
+  checkinDate: '2026-12-25',
+  ...BLANK_FLIGHT,
+};
+
 describe('isOpen', () => {
-  const reservation = (arrivalDate: string, eligible = true): Reservation => ({
-    name: 'Jordan Rivera',
-    userId: 'user-1',
-    email: 'guest1@example.test',
-    arrivalDate,
-    eligible,
-  });
-
   it.each([
-    ['arrives later', '2026-12-25'],
-    ['arrives today (UTC)', '2026-12-18'],
-  ])('is open when eligible and it %s', (_, arrivalDate) => {
-    expect(isOpen(reservation(arrivalDate), NOW)).toBe(true);
+    ['is later', '2026-12-25'],
+    ['is today (UTC)', '2026-12-18'],
+  ])('is open while the flight is blank and check-in %s', (_, checkinDate) => {
+    expect(isOpen({ ...reservation, checkinDate }, NOW)).toBe(true);
   });
 
-  it('stays open until the arrival day is over everywhere in the world', () => {
+  it('stays open until check-in day is over everywhere in the world', () => {
     const lastMoment = Date.parse('2026-12-19T11:59:59Z'); // still December 18 at UTC-12
-    expect(isOpen(reservation('2026-12-18'), lastMoment)).toBe(true);
-    expect(isOpen(reservation('2026-12-18'), lastMoment + 1000)).toBe(false);
+    const today = { ...reservation, checkinDate: '2026-12-18' };
+    expect(isOpen(today, lastMoment)).toBe(true);
+    expect(isOpen(today, lastMoment + 1000)).toBe(false);
   });
 
-  it('is closed when the reservation is not eligible', () => {
-    expect(isOpen(reservation('2026-12-25', false), NOW)).toBe(false);
+  it('is closed once there is a flight', () => {
+    expect(isOpen({ ...reservation, flightNumber: 'DL1234' }, NOW)).toBe(false);
   });
 
   it('is closed when there is no reservation', () => {
@@ -92,41 +93,45 @@ describe('listSetting', () => {
   });
 });
 
-describe('pickOpenReservation', () => {
-  const open: Reservation = {
-    name: 'Taylor Brooks',
-    userId: 'user-test-1',
-    email: 'reviewer@example.test',
-    arrivalDate: '2027-06-01',
-    eligible: true,
-  };
-  const candidates = [
-    { id: 'test-1', reservation: open },
-    { id: 'test-2', reservation: { ...open, eligible: false } },
-    { id: 'test-3', reservation: undefined }, // listed but not in Firestore
-    { id: 'test-4', reservation: { ...open, arrivalDate: '2026-12-17' } }, // arrival passed
-    { id: 'test-5', reservation: open },
-  ];
-
-  it('picks only open candidates, at random', () => {
-    expect(pickOpenReservation(candidates, NOW, () => 0)).toBe('test-1');
-    expect(pickOpenReservation(candidates, NOW, () => 0.99)).toBe('test-5');
+describe('checkinDateFor', () => {
+  it('is a week away, going by the date in US Eastern time', () => {
+    expect(checkinDateFor(NOW)).toBe('2026-12-25');
+    expect(checkinDateFor(Date.parse('2026-12-19T04:59:00Z'))).toBe('2026-12-25'); // 11:59 PM
+    expect(checkinDateFor(Date.parse('2026-12-19T05:00:00Z'))).toBe('2026-12-26');
   });
 
-  it('gives null when no candidate is open', () => {
-    expect(pickOpenReservation(candidates.slice(1, 4), NOW, () => 0)).toBeNull();
-    expect(pickOpenReservation([], NOW)).toBeNull();
+  it('keeps a new link working until check-in day is over in US Eastern time', () => {
+    for (let hour = 0; hour < 24; hour++) {
+      const now = Date.parse('2026-12-18T05:00:00Z') + hour * 3_600_000; // Midnight Eastern, on.
+      const invited = { ...reservation, checkinDate: checkinDateFor(now) };
+      const endOfDay = Date.parse('2026-12-26T04:59:00Z');
+      expect(invitationState(newInvitation('res-1001', now).invitation, invited, endOfDay)).toBe(
+        'ok',
+      );
+    }
+  });
+});
+
+describe('pickReservation', () => {
+  const pick = (ids: string[], invited: string[], random: number) =>
+    pickReservation(ids, new Set(invited), () => random);
+
+  it('picks at random', () => {
+    expect(pick(['a', 'b', 'c'], [], 0)).toBe('a');
+    expect(pick(['a', 'b', 'c'], [], 0.99)).toBe('c');
+  });
+
+  it('prefers a reservation without a link, until they all have one', () => {
+    expect(pick(['a', 'b'], ['a'], 0)).toBe('b');
+    expect(pick(['a', 'b'], ['a', 'b'], 0)).toBe('a');
+  });
+
+  it('gives null when there are none', () => {
+    expect(pick([], [], 0)).toBeNull();
   });
 });
 
 describe('invitationState', () => {
-  const reservation: Reservation = {
-    name: 'Jordan Rivera',
-    userId: 'user-1',
-    email: 'guest1@example.test',
-    arrivalDate: '2026-12-25',
-    eligible: true,
-  };
   const invitation = (changes: Partial<Invitation> = {}): Invitation => ({
     reservationId: 'res-1001',
     status: 'active',
@@ -142,8 +147,8 @@ describe('invitationState', () => {
     expect(invitationState(undefined, undefined, NOW)).toBe('invalid');
   });
 
-  it.each(['used', 'replaced'] as const)('is %s when the link was %s', (status) => {
-    expect(invitationState(invitation({ status }), reservation, NOW)).toBe(status);
+  it('is used when the link was used', () => {
+    expect(invitationState(invitation({ status: 'used' }), reservation, NOW)).toBe('used');
   });
 
   it('is invalid for a status it does not know', () => {
@@ -157,11 +162,15 @@ describe('invitationState', () => {
   });
 
   it.each([
-    ['not eligible', { ...reservation, eligible: false }],
-    ['past its arrival date', { ...reservation, arrivalDate: '2026-12-17' }],
+    ['past its check-in day', { ...reservation, checkinDate: '2026-12-16' }],
     ['missing', undefined],
   ])('is closed when the reservation is %s', (_, closed) => {
     expect(invitationState(invitation(), closed, NOW)).toBe('closed');
+  });
+
+  it('is used when the flight was sent with another link', () => {
+    const sent = { ...reservation, flightNumber: 'DL1234' };
+    expect(invitationState(invitation(), sent, NOW)).toBe('used');
   });
 
   it('reports a used link as used even after it expires', () => {
@@ -171,13 +180,6 @@ describe('invitationState', () => {
 });
 
 describe('claimSend', () => {
-  const reservation: Reservation = {
-    name: 'Jordan Rivera',
-    userId: 'user-1',
-    email: 'guest1@example.test',
-    arrivalDate: '2026-12-25',
-    eligible: true,
-  };
   const claim = (changes: Partial<Invitation> = {}) =>
     claimSend(
       {

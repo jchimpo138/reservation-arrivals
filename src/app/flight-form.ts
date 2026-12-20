@@ -43,8 +43,9 @@ type Status =
   | { step: 'editing' }
   | { step: 'sending' }
   | { step: 'failed'; reason: Failure }
-  // linkLeftOpen: MRG has the details, but the server couldn't mark the link used.
-  | { step: 'sent'; flight: FlightInfoPayload; linkLeftOpen: boolean };
+  // linkLeftOpen: the challenge endpoint has the details, but the server couldn't mark the link
+  // used.
+  | { step: 'sent'; flight: FlightInfoPayload; reservationId?: string; linkLeftOpen: boolean };
 
 /** A form field checked by the shared rules as the guest types. Its error is `{ message }`. */
 const control = <T>(field: FlightField, value: T) =>
@@ -80,6 +81,10 @@ const control = <T>(field: FlightField, value: T) =>
       <dl class="summary">
         <dt>Name</dt>
         <dd>{{ name() }}</dd>
+        @if (now.reservationId) {
+          <dt>Reservation ID</dt>
+          <dd>{{ now.reservationId }}</dd>
+        }
         <dt>Arrival date</dt>
         <dd>{{ arrival | date: 'EEE, MMM d, y' : 'UTC' }}</dd>
         <dt>Arrival time</dt>
@@ -294,6 +299,7 @@ export class FlightForm {
         outcome?: string;
         errors?: FlightErrors;
         state?: LinkState;
+        reservationId?: string;
         linkClosed?: boolean;
       }>('/api/flight', { token: this.token(), flight: checked.flight });
       if (code === 403 && data?.state) {
@@ -306,6 +312,7 @@ export class FlightForm {
         this.status.set({
           step: 'sent',
           flight: checked.flight,
+          reservationId: data.reservationId,
           linkLeftOpen: data.linkClosed === false,
         });
         this.sent.emit();
@@ -313,7 +320,8 @@ export class FlightForm {
       } else if (data?.outcome && Object.hasOwn(FAILURE_TEXT, data.outcome)) {
         this.showFailure(data.outcome as Failure);
       }
-      // Anything else, including a lost connection, may or may not have reached MRG.
+      // Anything else, including a lost connection, may or may not have reached the challenge
+      // endpoint.
       else this.showFailure('problem');
     } catch {
       this.showFailure('problem');

@@ -56,7 +56,7 @@ describe('FlightForm', () => {
   });
 
   it('sends the link and the details, then celebrates and moves focus to the result', async () => {
-    reply({ outcome: 'sent' });
+    reply({ outcome: 'sent', reservationId: 'res-1' });
     type(DETAILS);
     send();
     await settle();
@@ -69,6 +69,7 @@ describe('FlightForm', () => {
     });
     expect(page.querySelector('form')).toBeNull();
     expect(document.activeElement?.textContent).toContain('You’re all set!');
+    expect(page.querySelector('.summary')!.textContent).toContain('res-1');
     expect(page.textContent).not.toContain("couldn't be closed");
   });
 

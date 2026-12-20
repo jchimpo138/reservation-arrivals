@@ -1,7 +1,7 @@
 # Reservation Arrivals
 
 A guest with an upcoming trip opens a personal link, enters their arrival flight, and the details
-are sent to the Monster Reservations Group (MRG) flight-info API.
+are sent to the challenge endpoint, the flight-info test API provided for this assignment.
 
 **Live demo:** <https://mrg-flight-info.web.app>
 
@@ -14,36 +14,47 @@ Built with Angular, Firebase Hosting, Cloud Functions, Firestore and Firebase Au
 2. Press **Create magic link** and open the link. This stands in for the email a guest would get.
 3. Fill in the flight form and send it.
 
-Each submission is really sent to the MRG API, so please don't enter personal information.
+Each submission is really sent to the challenge endpoint and saved in the demo user database, so
+please don't enter personal information.
 
 ## Why a magic link instead of an account?
 
-I first built a version with full guest accounts. But MRG already knows the guest and has their
-email address, so an account adds steps without adding much proof of who they are. A link to a
-one-time form fits the real workflow better.
+I first built a version with full guest accounts. But Monster Reservations' CRM would already know
+the guest and have their email address, so an account adds steps without adding much proof of who
+they are. A link to a one-time form fits the real workflow better.
 
 The tradeoff is that anyone holding the link can use it. On a shared computer, that includes anyone
-who finds the link in the browser's history. So each link expires after 7 days, works for one
-successful submission, and shows only the guest's name.
+who finds the link in the browser's history. So each link works for one successful submission, stops
+working after check-in day, and opens to just the guest's name, their check-in date and an empty
+form. The reservation ID appears only on the confirmation, after a flight is sent.
 
 ## How it works
+
+In production, the CRM would hold the reservation and email the guest their link. I don't have
+access to it, so a **demo user database** in Firestore stands in for it. It holds what I assume the
+CRM knows: 180 made-up customers (name and email address) and their 200 reservations (ID and
+check-in date), since a customer can have more than one. Each reservation's flight details are blank
+until the form fills them in.
 
 ```mermaid
 flowchart LR
   tester[Tester page] -->|create a link| server[Cloud Functions]
   guest[Guest page] -->|check the link, send the flight| server
-  server <--> db[(Firestore)]
+  server <--> db[(Demo user database)]
   secret[Secret Manager] -->|API token| server
-  server -->|flight details| mrg[MRG API]
+  server -->|flight details| challenge[Challenge endpoint]
 ```
 
-1. **A tester creates a link.** The server picks a random test reservation and returns its link.
-2. **The guest opens it.** The server checks the link, and the page shows a welcome and the form. A
-   link that is used, expired or otherwise closed shows the reason instead.
+1. **A tester creates a link.** The server picks a random reservation whose flight is still blank
+   and returns its link. In production the email would go out a week before check-in, so the server
+   also sets check-in to a week from now.
+2. **The guest opens it.** The server checks the link, and the page shows a welcome, the check-in
+   date and the form. A link that is used, expired or otherwise closed shows the reason instead.
 3. **The guest sends the form.** The server checks the link and the details again, then calls the
-   MRG API. The link is marked used only when MRG confirms.
+   challenge endpoint. Only when it confirms does the server save the flight with the reservation
+   and mark the link used.
 
-| MRG reply                       | What the guest sees                | Link        |
+| Challenge endpoint's reply      | What the guest sees                | Link        |
 | ------------------------------- | ---------------------------------- | ----------- |
 | `200` with body `true`          | Confirmation                       | Marked used |
 | `422`                           | The details weren't accepted       | Stays valid |
@@ -67,12 +78,12 @@ flowchart LR
 
 ## Where things are
 
-| Path        | What it holds                                                                     |
-| ----------- | --------------------------------------------------------------------------------- |
-| `src/app`   | The Angular app: `invite-page`, `flight-form` and `tester-page`                   |
-| `shared`    | The flight validation rules, used by the form and the server                      |
-| `functions` | The three Cloud Functions (`index.ts`), link rules and the call to MRG (`mrg.ts`) |
-| `docs`      | [Setting up and running a Firebase project](docs/setup.md) for this app           |
+| Path        | What it holds                                                                                              |
+| ----------- | ---------------------------------------------------------------------------------------------------------- |
+| `src/app`   | The Angular app: `invite-page`, `flight-form` and `tester-page`                                            |
+| `shared`    | The flight validation rules, used by the form and the server                                               |
+| `functions` | The three Cloud Functions (`index.ts`), link rules and the call to the challenge endpoint (`challenge.ts`) |
+| `docs`      | [Setting up and running a Firebase project](docs/setup.md) for this app                                    |
 
 ## Run it locally
 
@@ -93,8 +104,8 @@ npm --prefix functions run seed   # prints guest links and a local tester sign-i
 npm start                         # http://localhost:4300
 ```
 
-You can create and open links without the API token, but sending a flight needs it. See
-[sending from your computer](docs/setup.md#sending-from-your-computer).
+You can create and open links without the API token, but sending a flight needs it. See [sending
+from your computer](docs/setup.md#sending-from-your-computer).
 
 ## Tests
 
@@ -103,7 +114,7 @@ npm test                       # the pages
 npm --prefix functions test    # the server
 ```
 
-Both use stand-ins for MRG, so they never call the real API and need no token.
+Both use stand-ins for the challenge endpoint, so they never call the real API and need no token.
 
 ## Known limitations
 

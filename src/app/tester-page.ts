@@ -35,11 +35,11 @@ type Status =
   imports: [ReactiveFormsModule],
   template: `
     @let now = status();
-    <h2>Create a magic link</h2>
     @if (email() === undefined) {
       <p role="status">Loading…</p>
     } @else if (email() === null) {
-      <p>Sign in with the tester account to start.</p>
+      <h2>Sign in</h2>
+      <p>Use the demo account you were given.</p>
       @if (now.step === 'failed') {
         <p class="notice error" role="alert">{{ now.message }}</p>
       }
@@ -69,12 +69,12 @@ type Status =
         </button>
       </form>
     } @else {
-      <p>
-        In real use, customers get this link by email before their flight. Create one to see what
-        they see.
-      </p>
+      <h2>Create a magic link</h2>
       @if (now.step === 'ready') {
-        <p class="notice success">Your link is ready. Use it for one submission within 7 days.</p>
+        <p class="notice success">
+          Your link is ready. It works until the flight details are successfully sent or check-in
+          day ends.
+        </p>
         <a class="button main" [href]="now.link" target="_blank" rel="noopener">Open magic link</a>
         <p class="actions">
           <button type="button" (click)="copy(now.link)">Copy link</button>
@@ -82,6 +82,10 @@ type Status =
           <span role="status">{{ now.copied }}</span>
         </p>
       } @else {
+        <p>
+          The button below will create the same link that would be sent to a customer before their
+          trip to obtain their flight details.
+        </p>
         @if (now.step === 'failed') {
           <p class="notice error" role="alert">{{ now.message }}</p>
         }

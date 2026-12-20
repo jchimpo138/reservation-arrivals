@@ -1,11 +1,12 @@
 import { logger } from 'firebase-functions';
 import type { FlightInfoPayload } from '../../shared/flight-validation';
 
-export const MRG_URL = 'https://us-central1-crm-sdk.cloudfunctions.net/flightInfoChallenge';
+export const CHALLENGE_URL = 'https://us-central1-crm-sdk.cloudfunctions.net/flightInfoChallenge';
 
 /**
- * - sent: MRG replied 200 with body `true`, the only reply known to mean success.
- * - not-accepted: MRG rejected the details (422). Nothing was stored.
+ * - sent: the challenge endpoint replied 200 with body `true`, the only reply known to mean
+ *   success.
+ * - not-accepted: the challenge endpoint rejected the details (422). Nothing was stored.
  * - not-sent: certainly not stored (any other 4xx, or the connection was never made).
  * - problem: anything else. The details may or may not have arrived.
  */
@@ -19,10 +20,11 @@ export function outcomeOf(status: number, body: string): Outcome {
 }
 
 /**
- * Starts MRG up before the guest sends anything, because a cold start has taken over 10 seconds.
- * MRG answers a GET without doing anything, so this carries no token and no guest details.
+ * Starts the challenge endpoint up before the guest sends anything, because a cold start has taken
+ * over 10 seconds. The challenge endpoint answers a GET without doing anything, so this carries no
+ * token and no guest details.
  */
-export async function wakeMrg(url = MRG_URL): Promise<void> {
+export async function wakeChallenge(url = CHALLENGE_URL): Promise<void> {
   try {
     await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(30_000) });
   } catch {
@@ -30,14 +32,14 @@ export async function wakeMrg(url = MRG_URL): Promise<void> {
   }
 }
 
-// Errors that mean the request never reached MRG.
+// Errors that mean the request never reached the challenge endpoint.
 const NEVER_CONNECTED = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH'];
 
-export async function sendToMrg(
+export async function sendToChallenge(
   flight: FlightInfoPayload,
   token: string,
   candidate: string,
-  url = MRG_URL,
+  url = CHALLENGE_URL,
 ): Promise<Outcome> {
   let outcome: Outcome;
   let status: number | undefined;
@@ -47,9 +49,11 @@ export async function sendToMrg(
       method: 'POST',
       headers: { 'Content-Type': 'application/json', token, candidate },
       body: JSON.stringify(flight),
-      // A followed redirect would turn the POST into a GET, which MRG also answers with `true`.
+      // A followed redirect would turn the POST into a GET, which the challenge endpoint also
+      // answers with `true`.
       redirect: 'manual',
-      // MRG normally replies within a second, but has taken over 10 to start up after a quiet spell.
+      // The challenge endpoint normally replies within a second, but has taken over 10 to start up
+      // after a quiet spell.
       signal: AbortSignal.timeout(30_000),
     });
     status = response.status;
@@ -59,8 +63,9 @@ export async function sendToMrg(
     outcome = NEVER_CONNECTED.includes(code) ? 'not-sent' : 'problem';
   }
   // Trying again can't fix this one, so make it easy to find in the logs.
-  if (status === 401) logger.error('MRG refused the API token: check FLIGHT_API_TOKEN');
+  if (status === 401)
+    logger.error('The challenge endpoint refused the API token: check FLIGHT_API_TOKEN');
   // Never log the token or the guest's details.
-  logger.info('MRG reply', { status, outcome, ms: Date.now() - started });
+  logger.info('Challenge endpoint reply', { status, outcome, ms: Date.now() - started });
   return outcome;
 }

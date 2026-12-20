@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { logger } from 'firebase-functions';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FlightInfoPayload } from '../../shared/flight-validation';
-import { MRG_URL, outcomeOf, sendToMrg, wakeMrg } from './mrg';
+import { CHALLENGE_URL, outcomeOf, sendToChallenge, wakeChallenge } from './challenge';
 
 describe('outcomeOf', () => {
   it.each([
@@ -29,7 +29,7 @@ describe('outcomeOf', () => {
   });
 });
 
-describe('sendToMrg', () => {
+describe('sendToChallenge', () => {
   const flight: FlightInfoPayload = {
     airline: 'TEST Airline',
     flightNumber: 'TT 1234',
@@ -45,7 +45,8 @@ describe('sendToMrg', () => {
     body: string;
   }[] = [];
 
-  // A throwaway local server standing in for MRG. Each path gives one kind of reply.
+  // A throwaway local server standing in for the challenge endpoint. Each path gives one kind of
+  // reply.
   const replies: Record<string, (res: ServerResponse) => void> = {
     '/ok': (res) => res.writeHead(200).end('true'),
     '/false': (res) => res.writeHead(200).end('false'),
@@ -76,10 +77,13 @@ describe('sendToMrg', () => {
     server.close();
   });
 
-  const send = (path: string) => sendToMrg(flight, 'test-token', 'Test Candidate', base + path);
+  const send = (path: string) =>
+    sendToChallenge(flight, 'test-token', 'Test Candidate', base + path);
 
-  it('defaults to the real MRG endpoint', () => {
-    expect(MRG_URL).toBe('https://us-central1-crm-sdk.cloudfunctions.net/flightInfoChallenge');
+  it('defaults to the real the challenge endpoint endpoint', () => {
+    expect(CHALLENGE_URL).toBe(
+      'https://us-central1-crm-sdk.cloudfunctions.net/flightInfoChallenge',
+    );
   });
 
   it('POSTs the exact payload with the token and candidate headers', async () => {
@@ -120,25 +124,25 @@ describe('sendToMrg', () => {
     await new Promise<void>((resolve) => spare.listen(0, '127.0.0.1', resolve));
     const { port } = spare.address() as AddressInfo;
     await new Promise((resolve) => spare.close(resolve));
-    expect(await sendToMrg(flight, 't', 'c', `http://127.0.0.1:${port}/`)).toBe('not-sent');
+    expect(await sendToChallenge(flight, 't', 'c', `http://127.0.0.1:${port}/`)).toBe('not-sent');
   });
 
-  it('wakes MRG with an empty GET that carries no token, and never fails', async () => {
+  it('wakes the challenge endpoint with an empty GET that carries no token, and never fails', async () => {
     requests.length = 0;
-    await wakeMrg(base + '/ok');
+    await wakeChallenge(base + '/ok');
     expect(requests).toHaveLength(1);
     const [{ method, headers, body }] = requests;
     expect({ method, body }).toEqual({ method: 'GET', body: '' });
     expect(headers).not.toHaveProperty('token');
     expect(headers).not.toHaveProperty('candidate');
-    await expect(wakeMrg(base + '/drop')).resolves.toBeUndefined();
+    await expect(wakeChallenge(base + '/drop')).resolves.toBeUndefined();
   });
 
-  it('logs an error when MRG refuses the API token, without logging the token', async () => {
+  it('logs an error when the challenge endpoint refuses the API token, without logging the token', async () => {
     const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
     await send('/401');
     expect(error).toHaveBeenCalledExactlyOnceWith(
-      'MRG refused the API token: check FLIGHT_API_TOKEN',
+      'The challenge endpoint refused the API token: check FLIGHT_API_TOKEN',
     );
     await send('/500');
     expect(error).toHaveBeenCalledOnce();
@@ -148,7 +152,7 @@ describe('sendToMrg', () => {
   it('logs only the status, outcome and time taken, never the token or the details', async () => {
     const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
     await send('/ok');
-    expect(info).toHaveBeenCalledWith('MRG reply', {
+    expect(info).toHaveBeenCalledWith('Challenge endpoint reply', {
       status: 200,
       outcome: 'sent',
       ms: expect.any(Number),

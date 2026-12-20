@@ -7,16 +7,19 @@ import { setGlobalOptions } from 'firebase-functions/v2';
 import { onRequest, type Request } from 'firebase-functions/v2/https';
 import { validateFlight } from '../../shared/flight-validation';
 import {
+  checkinDateFor,
   claimSend,
   hashToken,
   invitationState,
   newInvitation,
   listSetting,
-  pickOpenReservation,
+  pickReservation,
+  BLANK_FLIGHT,
+  type Customer,
   type Invitation,
   type Reservation,
 } from './invitations';
-import { sendToMrg, wakeMrg } from './mrg';
+import { sendToChallenge, wakeChallenge } from './challenge';
 
 // At most 5 copies of each function run at once, which keeps the bill bounded.
 setGlobalOptions({ region: 'us-central1', maxInstances: 5 });
@@ -26,14 +29,15 @@ const db = getFirestore();
 
 /** Where invitation links point, e.g. http://localhost:4300 in development. */
 const appUrl = defineString('APP_URL');
-/** Sent in MRG's `candidate` header: `Test Candidate` in development. */
+/** Sent in the challenge endpoint's `candidate` header: `Test Candidate` in development. */
 const candidateName = defineString('CANDIDATE_NAME');
-/** MRG's API token. Only submitFlight can read it, and it never reaches the browser. */
+/**
+ * The challenge endpoint's API token. Only submitFlight can read it, and it never reaches the
+ * browser.
+ */
 const flightApiToken = defineSecret('FLIGHT_API_TOKEN');
-/** Seeded test reservations testers can get magic links for, e.g. `test-1,test-2`. Empty: none. */
-const testReservations = defineString('TEST_RESERVATIONS', { default: '' });
-/** The most test invitations ever created across TEST_RESERVATIONS; after that, none are available. */
-const MAX_TEST_INVITATIONS = 500;
+/** The most invitations ever kept; after that, none are available. */
+const MAX_INVITATIONS = 500;
 /** Firebase Auth user IDs allowed to create magic links, e.g. `tester-1`. Empty: nobody. */
 const testerUids = defineString('TESTER_UIDS', { default: '' });
 
@@ -62,7 +66,7 @@ async function checkLink(token: string) {
 /**
  * POST /api/invitation {token}
  * Checks a link when the guest opens it. It never uses up, changes or extends the link.
- * The guest's name is returned only when the link can be used.
+ * The guest's name and check-in day are returned only when the link can be used.
  */
 export const checkInvitation = onRequest(async (req, res) => {
   if (req.method !== 'POST') {
@@ -70,7 +74,13 @@ export const checkInvitation = onRequest(async (req, res) => {
     return;
   }
   const { state, reservation } = await checkLink(tokenFrom(req));
-  res.json(state === 'ok' ? { state, name: reservation?.name } : { state });
+  if (state !== 'ok' || !reservation) {
+    res.json({ state });
+    return;
+  }
+  const customer = await db.collection('customers').doc(reservation.customerId).get();
+  const name = (customer.data() as Customer | undefined)?.name;
+  res.json({ state, name, checkinDate: reservation.checkinDate });
 });
 
 /** The user ID from a valid `Authorization: Bearer <Firebase ID token>` header, or null. */
@@ -88,10 +98,10 @@ async function signedInUid(req: Request): Promise<string | null> {
 /**
  * POST /api/magic-link
  * For the tester page. Needs a signed-in Firebase account (401 otherwise) whose user ID is listed
- * in TESTER_UIDS (403 otherwise). Creates a normal invitation for a random open reservation from
- * TEST_RESERVATIONS and returns its link. The request body is ignored, so the browser chooses
- * nothing, and other invitations are never touched. At most MAX_TEST_INVITATIONS are created in
- * total, counted from the existing invitations for those reservations (used or not).
+ * in TESTER_UIDS (403 otherwise). Creates an invitation for a random guest whose flight is still
+ * blank, moves their check-in to a week from now, and returns the link. The request body is
+ * ignored, so the browser chooses nothing, and other invitations are never touched. At most
+ * MAX_INVITATIONS are created, used or not.
  */
 export const generateMagicLink = onRequest(async (req, res) => {
   if (req.method !== 'POST') {
@@ -109,23 +119,26 @@ export const generateMagicLink = onRequest(async (req, res) => {
     return;
   }
 
-  const ids = listSetting(testReservations.value());
-  const refs = ids.map((id) => db.collection('reservations').doc(id));
-  const snapshots = refs.length ? await db.getAll(...refs) : [];
-  const reservationId = pickOpenReservation(
-    snapshots.map((s) => ({ id: s.id, reservation: s.data() as Reservation | undefined })),
+  const [waiting, invitations] = await Promise.all([
+    db.collection('reservations').where('flightNumber', '==', null).select().get(),
+    db.collection('invitations').select('reservationId').get(),
+  ]);
+  const reservationId = pickReservation(
+    waiting.docs.map((doc) => doc.id),
+    new Set(invitations.docs.map((doc) => doc.get('reservationId') as string)),
   );
-  const issued = reservationId
-    ? (await db.collection('invitations').where('reservationId', 'in', ids).count().get()).data()
-        .count
-    : 0;
-  if (!reservationId || issued >= MAX_TEST_INVITATIONS) {
+  if (!reservationId || invitations.size >= MAX_INVITATIONS) {
     res.json({ state: 'unavailable' });
     return;
   }
 
   const next = newInvitation(reservationId);
-  await db.collection('invitations').doc(next.id).create(next.invitation);
+  const batch = db.batch(); // Both changes or neither.
+  batch.create(db.collection('invitations').doc(next.id), next.invitation);
+  // In production the CRM would email the guest a week before check-in. Creating a link stands in
+  // for that, so check-in moves to a week from now.
+  batch.update(db.collection('reservations').doc(reservationId), { checkinDate: checkinDateFor() });
+  await batch.commit();
   logger.info('Magic link created', { reservationId, uid });
   res.json({ link: `${appUrl.value()}/invite#${next.token}` });
 });
@@ -145,20 +158,24 @@ function claim(ref: DocumentReference) {
   });
 }
 
-/** How long to leave MRG alone after waking it, whichever link asks, so links can't flood it. */
+/**
+ * How long to leave the challenge endpoint alone after waking it, whichever link asks, so links
+ * can't flood it.
+ */
 const WAKE_EVERY_MS = 5 * 60_000;
 /** Kept in memory, so each running copy of submitFlight (at most 5) has its own. */
 let lastWake = 0;
 
 /**
  * POST /api/flight {token, flight}
- * Checks the link again, validates the details, claims the link, forwards the details to MRG and
- * reports the outcome honestly. The link is marked used only after MRG confirms it received the
- * details; after any other outcome it stays active, so the guest can try again. A copy sent at the
- * same moment gets 409, and a link that has been tried MAX_ATTEMPTS times gets 429.
+ * Checks the link again, validates the details, claims the link, forwards the details to the
+ * challenge endpoint and reports the outcome honestly. The link is marked used only after the
+ * challenge endpoint confirms it received the details; after any other outcome it stays active, so
+ * the guest can try again. A copy sent at the same moment gets 409, and a link that has been tried
+ * MAX_ATTEMPTS times gets 429.
  *
- * With a working link but no flight, it only wakes MRG up, at most once per WAKE_EVERY_MS. The page
- * asks for this when the form opens, which also starts this function.
+ * With a working link but no flight, it only wakes the challenge endpoint up, at most once per
+ * WAKE_EVERY_MS. The page asks for this when the form opens, which also starts this function.
  */
 export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req, res) => {
   if (req.method !== 'POST') {
@@ -175,7 +192,7 @@ export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req,
   if (flight === undefined) {
     if (Date.now() - lastWake >= WAKE_EVERY_MS) {
       lastWake = Date.now();
-      await wakeMrg();
+      await wakeChallenge();
     }
     res.status(204).end();
     return;
@@ -198,22 +215,35 @@ export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req,
     return;
   }
 
-  const outcome = await sendToMrg(checked.flight, flightApiToken.value(), candidateName.value());
+  const outcome = await sendToChallenge(
+    checked.flight,
+    flightApiToken.value(),
+    candidateName.value(),
+  );
   logger.info('Flight submission', { reservationId, outcome });
   const sent = outcome === 'sent';
+  // Only someone who has just sent a flight sees the reservation ID, not everyone who opens a link.
+  const reply = sent ? { outcome, reservationId } : { outcome };
   try {
-    await link.ref.update({ sendingUntil: null, ...(sent && { status: 'used' }) });
+    const batch = db.batch(); // Both changes or neither.
+    batch.update(link.ref, { sendingUntil: null, ...(sent && { status: 'used' }) });
+    if (sent) {
+      const reservation = db.collection('reservations').doc(reservationId);
+      batch.update(reservation, { ...BLANK_FLIGHT, ...checked.flight });
+    }
+    await batch.commit();
   } catch (error) {
     // The outcome stands either way. After a failed send, the link works again within a minute.
-    // After a sent one, MRG has the details, but the link may still open the form.
+    // After a sent one, the challenge endpoint has the details, but the link may still open the
+    // form.
     logger.error(
       sent
-        ? 'Flight sent, but the invitation could not be marked used'
+        ? 'Flight sent, but it could not be saved and the invitation marked used'
         : 'The invitation could not be released after a failed send',
       { reservationId, code: (error as { code?: unknown }).code },
     );
-    res.json(sent ? { outcome, linkClosed: false } : { outcome });
+    res.json(sent ? { ...reply, linkClosed: false } : reply);
     return;
   }
-  res.json({ outcome });
+  res.json(reply);
 });

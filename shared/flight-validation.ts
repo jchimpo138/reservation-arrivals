@@ -1,7 +1,8 @@
-// Used by both the Angular form and the submitFlight function, so the rules exist once. MRG only
-// checks that the required fields aren't empty, so these rules are the real protection.
+// Used by both the Angular form and the submitFlight function, so the rules exist once. The
+// challenge endpoint only checks that the required fields aren't empty, so these rules are the real
+// protection.
 
-/** The body the MRG flight-info API expects. */
+/** The body the challenge endpoint expects. */
 export interface FlightInfoPayload {
   airline: string;
   arrivalDate: string; // YYYY-MM-DD
@@ -59,7 +60,7 @@ export function flightProblem(field: FlightField, input: unknown, now = Date.now
   switch (field) {
     case 'airline':
       if (!isText || value.length < 2 || !/\p{L}/u.test(value)) return 'Enter the airline';
-      if (value.length > 60) return 'Use 60 characters or fewer for the airline';
+      if (value.length > 60) return 'Use 60 characters or fewer';
       // Control characters, and invisible ones such as a zero-width space.
       return /[\p{Cc}\p{Cf}]/u.test(value) ? 'Use only letters, numbers and symbols' : null;
     case 'flightNumber':
@@ -70,10 +71,10 @@ export function flightProblem(field: FlightField, input: unknown, now = Date.now
         ? null
         : 'Enter a flight number like DL2549';
     case 'arrivalDate': {
-      if (!isText || !isRealDay(value)) return 'Choose the date';
+      if (!isText || !isRealDay(value)) return 'Enter a valid date'; // Browsers give a blank for April 31 too.
       const { min, max } = arrivalDates(now);
-      if (value < min) return 'Choose a later date';
-      return value > max ? 'Choose a sooner date' : null;
+      if (value < min) return 'Pick a later date';
+      return value > max ? 'Pick a sooner date' : null;
     }
     case 'arrivalTime':
       return isText && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? null : 'Enter the time';
@@ -122,7 +123,7 @@ export function validateFlight(
 }
 
 /** Rejects dates that don't exist, such as February 30. */
-export function isRealDay(value: string): boolean {
+function isRealDay(value: string): boolean {
   const time = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : NaN;
   return !Number.isNaN(time) && toDay(time) === value;
 }

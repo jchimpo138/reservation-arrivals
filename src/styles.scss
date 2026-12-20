@@ -159,6 +159,22 @@ textarea {
   font-weight: 700;
 }
 
+// A warning sign on every error, because red alone is hard to tell apart for color-blind people.
+.field-error:not(:empty),
+.notice.error {
+  display: flex;
+  gap: 0.35em;
+
+  &::before {
+    content: '';
+    flex: none;
+    width: 1.1em;
+    height: 1lh;
+    background: currentColor;
+    mask: url('./warning.svg') center / contain no-repeat;
+  }
+}
+
 // Under a field: its hint, or in the same place what is wrong, so the form never moves.
 .help {
   display: grid;

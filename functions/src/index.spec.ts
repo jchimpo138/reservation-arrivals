@@ -1,15 +1,22 @@
-// The real handlers, with Firestore replaced by an in-memory stand-in, sendToMrg by a mock and
-// Firebase Auth's verifyIdToken by a mock, so nothing here can reach MRG, a database or Google.
+// The real handlers, with Firestore replaced by an in-memory stand-in, sendToChallenge by a mock
+// and Firebase Auth's verifyIdToken by a mock, so nothing here can reach the challenge endpoint, a
+// database or Google.
 import { Timestamp } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hashToken, type Invitation, type Reservation } from './invitations';
+import {
+  BLANK_FLIGHT,
+  checkinDateFor,
+  hashToken,
+  type Invitation,
+  type Reservation,
+} from './invitations';
 
 const fake = vi.hoisted(() => ({
   docs: new Map<string, object>(),
   failUpdate: false,
-  sendToMrg: vi.fn(),
-  wakeMrg: vi.fn(),
+  sendToChallenge: vi.fn(),
+  wakeChallenge: vi.fn(),
   verifyIdToken: vi.fn(),
 }));
 
@@ -22,17 +29,23 @@ vi.mock('firebase-admin/firestore', async (importOriginal) => ({
       return {
         id,
         get: async () => ({ id, data: () => fake.docs.get(path) }),
-        update: async (changes: object) => {
-          if (fake.failUpdate) throw Object.assign(new Error('unavailable'), { code: 14 });
-          fake.docs.set(path, { ...fake.docs.get(path), ...changes });
-        },
-        // update() inside a transaction, which failUpdate doesn't affect.
-        claim: (changes: object) => fake.docs.set(path, { ...fake.docs.get(path), ...changes }),
+        update: (changes: object) => fake.docs.set(path, { ...fake.docs.get(path), ...changes }),
         create: async (data: object) => {
           if (fake.docs.has(path)) throw new Error('already exists');
           fake.docs.set(path, data);
         },
       };
+    };
+    const all = (collection: string, matches = (_: Record<string, unknown>) => true) => {
+      const docs = [...fake.docs]
+        .map(([path, data]) => ({ path, data: data as Record<string, unknown> }))
+        .filter(({ path, data }) => path.startsWith(`${collection}/`) && matches(data))
+        .map(({ path, data }) => ({
+          id: path.split('/')[1],
+          data: () => data,
+          get: (field: string) => data[field],
+        }));
+      return { docs, size: docs.length };
     };
     let last: Promise<unknown> = Promise.resolve();
     return {
@@ -41,38 +54,45 @@ vi.mock('firebase-admin/firestore', async (importOriginal) => ({
         (last = last.then(() =>
           work({
             get: (ref: ReturnType<typeof doc>) => ref.get(),
-            update: (ref: ReturnType<typeof doc>, changes: object) => ref.claim(changes),
+            update: (ref: ReturnType<typeof doc>, changes: object) => ref.update(changes),
           }),
         )),
+      // Applies every change at commit, or none of them with failUpdate.
+      batch: () => {
+        const changes: (() => void)[] = [];
+        return {
+          create: (ref: ReturnType<typeof doc>, data: object) =>
+            changes.push(() => void ref.create(data)),
+          update: (ref: ReturnType<typeof doc>, change: object) =>
+            changes.push(() => ref.update(change)),
+          commit: async () => {
+            if (fake.failUpdate) throw Object.assign(new Error('unavailable'), { code: 14 });
+            changes.forEach((apply) => apply());
+          },
+        };
+      },
       collection: (collection: string) => ({
         doc: (id: string) => doc(collection, id),
-        // Only what generateMagicLink uses: where(field, 'in', values).count().get()
-        where: (field: string, _in: string, values: string[]) => ({
-          count: () => ({
-            get: async () => ({
-              data: () => ({
-                count: [...fake.docs].filter(
-                  ([path, data]) =>
-                    path.startsWith(`${collection}/`) &&
-                    values.includes((data as Record<string, string>)[field]),
-                ).length,
-              }),
-            }),
-          }),
+        // Only what generateMagicLink uses: where(field, '==', value).select().get() and select(field).get()
+        where: (field: string, _equals: string, value: unknown) => ({
+          select: () => ({ get: async () => all(collection, (data) => data[field] === value) }),
         }),
+        select: () => ({ get: async () => all(collection) }),
       }),
-      getAll: (...refs: ReturnType<typeof doc>[]) => Promise.all(refs.map((ref) => ref.get())),
     };
   },
 }));
 vi.mock('firebase-admin/auth', () => ({
   getAuth: () => ({ verifyIdToken: fake.verifyIdToken }),
 }));
-vi.mock('./mrg', () => ({ sendToMrg: fake.sendToMrg, wakeMrg: fake.wakeMrg }));
+vi.mock('./challenge', () => ({
+  sendToChallenge: fake.sendToChallenge,
+  wakeChallenge: fake.wakeChallenge,
+}));
 
 import { checkInvitation, generateMagicLink, submitFlight } from './index';
 
-process.env['FLIGHT_API_TOKEN'] = 'test-mrg-token';
+process.env['FLIGHT_API_TOKEN'] = 'test-api-token';
 process.env['CANDIDATE_NAME'] = 'Test Candidate';
 process.env['APP_URL'] = 'http://localhost:4300';
 
@@ -90,12 +110,11 @@ const FLIGHT = {
 
 /** Stores one invitation for TOKEN and its reservation, with any changes given. */
 function givenLink(invitation: Partial<Invitation> = {}, reservation: Partial<Reservation> = {}) {
+  fake.docs.set('customers/C-1001', { name: 'Jordan Rivera', email: 'guest1@example.test' });
   fake.docs.set('reservations/res-1', {
-    name: 'Jordan Rivera',
-    userId: 'user-1',
-    email: 'guest1@example.test',
-    arrivalDate: inDays(40),
-    eligible: true,
+    customerId: 'C-1001',
+    checkinDate: inDays(40),
+    ...BLANK_FLIGHT,
     ...reservation,
   });
   fake.docs.set(INVITATION_PATH, {
@@ -131,18 +150,17 @@ async function post(
 // Every way a link can fail the check, with the state the guest is shown.
 const BAD_LINKS: [string, () => void, string][] = [
   ['used', () => givenLink({ status: 'used' }), 'used'],
-  ['replaced', () => givenLink({ status: 'replaced' }), 'replaced'],
   ['expired', () => givenLink({ expiresAt: Timestamp.fromMillis(Date.now() - 1) }), 'expired'],
-  ['for a reservation not eligible', () => givenLink({}, { eligible: false }), 'closed'],
-  ['for a reservation already arrived', () => givenLink({}, { arrivalDate: inDays(-2) }), 'closed'],
+  ['for a guest whose flight was sent', () => givenLink({}, { flightNumber: 'DL1' }), 'used'],
+  ['for a check-in day that is over', () => givenLink({}, { checkinDate: inDays(-2) }), 'closed'],
   ['unknown', () => undefined, 'invalid'],
 ];
 
 beforeEach(() => {
   fake.docs.clear();
   fake.failUpdate = false;
-  fake.sendToMrg.mockReset();
-  fake.wakeMrg.mockReset();
+  fake.sendToChallenge.mockReset();
+  fake.wakeChallenge.mockReset();
   fake.verifyIdToken.mockReset();
   vi.spyOn(logger, 'info').mockImplementation(() => {});
   vi.spyOn(logger, 'warn').mockImplementation(() => {});
@@ -159,7 +177,7 @@ describe('checkInvitation', () => {
     const before = structuredClone([...fake.docs]);
     expect(await post(checkInvitation, { token: TOKEN })).toEqual({
       status: 200,
-      data: { state: 'ok', name: 'Jordan Rivera' },
+      data: { state: 'ok', name: 'Jordan Rivera', checkinDate: inDays(40) },
     });
     expect([...fake.docs]).toEqual(before);
   });
@@ -170,6 +188,7 @@ describe('checkInvitation', () => {
     expect((await post(checkInvitation, { token: TOKEN })).data).toEqual({
       state: 'ok',
       name: 'Jordan Rivera',
+      checkinDate: inDays(40),
     });
     expect(statusOfLink()).toBe('active');
   });
@@ -198,43 +217,50 @@ describe('checkInvitation', () => {
 describe('submitFlight', () => {
   it('sends exactly the payload with the secret token, then marks the link used', async () => {
     givenLink();
-    fake.sendToMrg.mockResolvedValue('sent');
+    fake.sendToChallenge.mockResolvedValue('sent');
     expect(await post(submitFlight, { token: TOKEN, flight: FLIGHT })).toEqual({
       status: 200,
-      data: { outcome: 'sent' },
+      data: { outcome: 'sent', reservationId: 'res-1' },
     });
-    expect(fake.sendToMrg).toHaveBeenCalledExactlyOnceWith(
+    expect(fake.sendToChallenge).toHaveBeenCalledExactlyOnceWith(
       FLIGHT,
-      'test-mrg-token',
+      'test-api-token',
       'Test Candidate',
     );
     expect(statusOfLink()).toBe('used');
+    // The blanks in the reservation are filled in; the rest stays as it was.
+    expect(fake.docs.get('reservations/res-1')).toEqual({
+      customerId: 'C-1001',
+      checkinDate: inDays(40),
+      ...FLIGHT,
+      comments: null,
+    });
   });
 
   it('sends nothing but the flight fields, whatever else the body holds', async () => {
     givenLink();
-    fake.sendToMrg.mockResolvedValue('sent');
+    fake.sendToChallenge.mockResolvedValue('sent');
     await post(submitFlight, {
       token: TOKEN,
       flight: { ...FLIGHT, comments: '  ' },
       reservationId: 'res-2',
     });
-    expect(fake.sendToMrg.mock.calls[0][0]).toEqual(FLIGHT);
+    expect(fake.sendToChallenge.mock.calls[0][0]).toEqual(FLIGHT);
   });
 
-  it('only wakes MRG up when there is no flight, without using up a try', async () => {
+  it('only wakes the challenge endpoint up when there is no flight, without using up a try', async () => {
     givenLink();
     const before = structuredClone([...fake.docs]);
     expect((await post(submitFlight, { token: TOKEN })).status).toBe(204);
-    expect(fake.wakeMrg).toHaveBeenCalledOnce();
-    expect(fake.sendToMrg).not.toHaveBeenCalled();
+    expect(fake.wakeChallenge).toHaveBeenCalledOnce();
+    expect(fake.sendToChallenge).not.toHaveBeenCalled();
     expect([...fake.docs]).toEqual(before);
 
     expect((await post(submitFlight, { token: 'unknown' })).status).toBe(403);
-    expect(fake.wakeMrg, 'never without a working link').toHaveBeenCalledOnce();
+    expect(fake.wakeChallenge, 'never without a working link').toHaveBeenCalledOnce();
   });
 
-  it('wakes MRG up at most once every 5 minutes, however often it is asked', async () => {
+  it('wakes the challenge endpoint up at most once every 5 minutes, however often it is asked', async () => {
     givenLink();
     const start = Date.now() + 60 * 60_000;
     const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
@@ -243,20 +269,20 @@ describe('submitFlight', () => {
     expect(replies.every((reply) => reply.status === 204)).toBe(true);
     clock.mockReturnValue(start + 5 * 60_000 - 1);
     await ask();
-    expect(fake.wakeMrg).toHaveBeenCalledOnce();
+    expect(fake.wakeChallenge).toHaveBeenCalledOnce();
     clock.mockReturnValue(start + 5 * 60_000);
     await ask();
-    expect(fake.wakeMrg).toHaveBeenCalledTimes(2);
+    expect(fake.wakeChallenge).toHaveBeenCalledTimes(2);
   });
 
-  it('refuses a flight with any other field, and never calls MRG', async () => {
+  it('refuses a flight with any other field, and never calls the challenge endpoint', async () => {
     givenLink();
     const flight = { ...FLIGHT, reservationId: 'res-2' };
     expect(await post(submitFlight, { token: TOKEN, flight })).toEqual({
       status: 400,
       data: { errors: {} },
     });
-    expect(fake.sendToMrg).not.toHaveBeenCalled();
+    expect(fake.sendToChallenge).not.toHaveBeenCalled();
     expect(statusOfLink()).toBe('active');
   });
 
@@ -264,50 +290,55 @@ describe('submitFlight', () => {
     'keeps the link active after %s, so the guest can try again',
     async (outcome) => {
       givenLink();
-      fake.sendToMrg.mockResolvedValueOnce(outcome).mockResolvedValueOnce('sent');
+      fake.sendToChallenge.mockResolvedValueOnce(outcome).mockResolvedValueOnce('sent');
       expect((await post(submitFlight, { token: TOKEN, flight: FLIGHT })).data).toEqual({
         outcome,
       });
       expect(statusOfLink()).toBe('active');
+      expect(fake.docs.get('reservations/res-1'), 'still blank').toMatchObject(BLANK_FLIGHT);
 
       expect((await post(submitFlight, { token: TOKEN, flight: FLIGHT })).data).toEqual({
         outcome: 'sent',
+        reservationId: 'res-1',
       });
       expect(statusOfLink()).toBe('used');
     },
   );
 
-  it.each(BAD_LINKS)('never calls MRG for a link that is %s', async (_, setUp, state) => {
-    setUp();
-    const before = structuredClone([...fake.docs]);
-    expect(await post(submitFlight, { token: TOKEN, flight: FLIGHT })).toEqual({
-      status: 403,
-      data: { state },
-    });
-    expect(fake.sendToMrg).not.toHaveBeenCalled();
-    expect([...fake.docs]).toEqual(before);
-  });
+  it.each(BAD_LINKS)(
+    'never calls the challenge endpoint for a link that is %s',
+    async (_, setUp, state) => {
+      setUp();
+      const before = structuredClone([...fake.docs]);
+      expect(await post(submitFlight, { token: TOKEN, flight: FLIGHT })).toEqual({
+        status: 403,
+        data: { state },
+      });
+      expect(fake.sendToChallenge).not.toHaveBeenCalled();
+      expect([...fake.docs]).toEqual(before);
+    },
+  );
 
   it('refuses a second send once the link is used', async () => {
     givenLink();
-    fake.sendToMrg.mockResolvedValue('sent');
+    fake.sendToChallenge.mockResolvedValue('sent');
     await post(submitFlight, { token: TOKEN, flight: FLIGHT });
     expect(await post(submitFlight, { token: TOKEN, flight: FLIGHT })).toEqual({
       status: 403,
       data: { state: 'used' },
     });
-    expect(fake.sendToMrg).toHaveBeenCalledTimes(1);
+    expect(fake.sendToChallenge).toHaveBeenCalledTimes(1);
   });
 
   it('sends once when the same link is submitted many times at the same moment', async () => {
     givenLink();
-    fake.sendToMrg.mockImplementation(
+    fake.sendToChallenge.mockImplementation(
       () => new Promise((done) => setTimeout(() => done('sent'), 20)),
     );
     const replies = await Promise.all(
       Array.from({ length: 8 }, () => post(submitFlight, { token: TOKEN, flight: FLIGHT })),
     );
-    expect(fake.sendToMrg).toHaveBeenCalledOnce();
+    expect(fake.sendToChallenge).toHaveBeenCalledOnce();
     expect(replies.filter((reply) => reply.status === 200)).toHaveLength(1);
     expect(replies.filter((reply) => reply.status === 409)).toEqual(
       Array(7).fill({ status: 409, data: { outcome: 'sending' } }),
@@ -315,9 +346,9 @@ describe('submitFlight', () => {
     expect(statusOfLink()).toBe('used');
   });
 
-  it('stops calling MRG once the link has been tried 20 times', async () => {
+  it('stops calling the challenge endpoint once the link has been tried 20 times', async () => {
     givenLink();
-    fake.sendToMrg.mockResolvedValue('not-sent');
+    fake.sendToChallenge.mockResolvedValue('not-sent');
     for (let count = 0; count < 20; count++) {
       expect((await post(submitFlight, { token: TOKEN, flight: FLIGHT })).status).toBe(200);
     }
@@ -325,7 +356,7 @@ describe('submitFlight', () => {
       status: 429,
       data: { outcome: 'limit' },
     });
-    expect(fake.sendToMrg).toHaveBeenCalledTimes(20);
+    expect(fake.sendToChallenge).toHaveBeenCalledTimes(20);
   });
 
   it('does not count details that fail the checks as a try', async () => {
@@ -336,7 +367,7 @@ describe('submitFlight', () => {
 
   it('still reports a failed send when the link cannot be released', async () => {
     givenLink();
-    fake.sendToMrg.mockResolvedValue('not-sent');
+    fake.sendToChallenge.mockResolvedValue('not-sent');
     fake.failUpdate = true;
     expect(await post(submitFlight, { token: TOKEN, flight: FLIGHT })).toEqual({
       status: 200,
@@ -347,48 +378,48 @@ describe('submitFlight', () => {
   it.each([
     ['no token', { flight: FLIGHT }, 'application/json'],
     ['a form post', { token: TOKEN, flight: FLIGHT }, 'application/x-www-form-urlencoded'],
-  ])('never calls MRG with %s', async (_, body, contentType) => {
+  ])('never calls the challenge endpoint with %s', async (_, body, contentType) => {
     givenLink();
     expect(await post(submitFlight, body, contentType)).toEqual({
       status: 403,
       data: { state: 'invalid' },
     });
-    expect(fake.sendToMrg).not.toHaveBeenCalled();
+    expect(fake.sendToChallenge).not.toHaveBeenCalled();
   });
 
-  it('returns the field errors and never calls MRG for invalid details', async () => {
+  it('returns the field errors and never calls the challenge endpoint for invalid details', async () => {
     givenLink();
     const reply = await post(submitFlight, { token: TOKEN, flight: { ...FLIGHT, numOfGuests: 0 } });
     expect(reply.status).toBe(400);
     expect(reply.data).toEqual({ errors: { numOfGuests: expect.any(String) } });
-    expect(fake.sendToMrg).not.toHaveBeenCalled();
+    expect(fake.sendToChallenge).not.toHaveBeenCalled();
     expect(statusOfLink()).toBe('active');
   });
 
-  it('says the details were sent when MRG has them but the link cannot be marked used', async () => {
+  it('says the details were sent when the challenge endpoint has them but saving that fails', async () => {
     givenLink();
-    fake.sendToMrg.mockResolvedValue('sent');
+    fake.sendToChallenge.mockResolvedValue('sent');
     fake.failUpdate = true;
     expect(await post(submitFlight, { token: TOKEN, flight: FLIGHT })).toEqual({
       status: 200,
-      data: { outcome: 'sent', linkClosed: false },
+      data: { outcome: 'sent', reservationId: 'res-1', linkClosed: false },
     });
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('could not be marked used'), {
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('could not be saved'), {
       reservationId: 'res-1',
       code: 14,
     });
   });
 
-  it('never logs the link token, its hash, the MRG token or the guest details', async () => {
+  it('never logs the link token, its hash, the API token or the guest details', async () => {
     givenLink();
-    fake.sendToMrg.mockResolvedValue('sent');
+    fake.sendToChallenge.mockResolvedValue('sent');
     fake.failUpdate = true;
     await post(submitFlight, { token: TOKEN, flight: FLIGHT });
     const logged = JSON.stringify([
       vi.mocked(logger.info).mock.calls,
       vi.mocked(logger.error).mock.calls,
     ]);
-    for (const secret of [TOKEN, hashToken(TOKEN), 'test-mrg-token', 'DL123', 'Jordan Rivera']) {
+    for (const secret of [TOKEN, hashToken(TOKEN), 'test-api-token', 'DL123', 'Jordan Rivera']) {
       expect(logged).not.toContain(secret);
     }
   });
@@ -401,11 +432,9 @@ describe('generateMagicLink', () => {
 
   const givenTestReservation = (id: string, changes: Partial<Reservation> = {}) =>
     fake.docs.set(`reservations/${id}`, {
-      name: `Guest ${id}`,
-      userId: `user-${id}`,
-      email: 'reviewer@example.test',
-      arrivalDate: inDays(300),
-      eligible: true,
+      customerId: `C-${id}`,
+      checkinDate: inDays(300),
+      ...BLANK_FLIGHT,
       ...changes,
     });
   const invitations = () =>
@@ -423,7 +452,6 @@ describe('generateMagicLink', () => {
     post(generateMagicLink, body, 'application/json', authorization ? { authorization } : {});
 
   beforeEach(() => {
-    process.env['TEST_RESERVATIONS'] = 'test-1,test-2';
     process.env['TESTER_UIDS'] = 'tester-1';
     fake.verifyIdToken.mockImplementation(async (idToken: string) => {
       if (!ACCOUNTS[idToken]) throw new Error('auth/argument-error');
@@ -445,7 +473,7 @@ describe('generateMagicLink', () => {
     expect(path).toBe(`invitations/${hashToken(token)}`);
     expect(['test-1', 'test-2']).toContain(invitation.reservationId);
     expect(invitation.status).toBe('active');
-    expect(invitation.expiresAt.toMillis() - Date.now()).toBeGreaterThan(7 * DAY_MS - 60_000);
+    expect(invitation.expiresAt.toMillis() - Date.now()).toBeGreaterThan(8 * DAY_MS - 60_000);
     expect(JSON.stringify([...fake.docs])).not.toContain(token);
   });
 
@@ -492,45 +520,49 @@ describe('generateMagicLink', () => {
   });
 
   it('ignores anything the browser sends about the guest', async () => {
-    givenTestReservation('res-1', { name: 'Not Listed' });
-    const before = structuredClone([...fake.docs]);
-    await generate(TESTER, { reservationId: 'res-1', name: 'X', email: 'x@example.test' });
-    const [[, invitation]] = invitations();
-    expect(['test-1', 'test-2']).toContain(invitation.reservationId);
-    expect([...fake.docs].filter(([path]) => path.startsWith('reservations/'))).toEqual(
-      before.filter(([path]) => path.startsWith('reservations/')),
-    );
+    givenTestReservation('test-1', { flightNumber: 'DL1' });
+    const before = structuredClone(fake.docs.get('reservations/test-1'));
+    await generate(TESTER, { reservationId: 'test-1', checkinDate: '2030-01-01' });
+    expect(invitations()[0][1].reservationId).toBe('test-2');
+    expect(fake.docs.get('reservations/test-1')).toEqual(before);
   });
 
-  it('picks at random from the open reservations in TEST_RESERVATIONS only', async () => {
-    process.env['TEST_RESERVATIONS'] = 'test-1, test-2, test-3, test-4';
-    givenTestReservation('test-3', { eligible: false });
-    givenTestReservation('test-4', { arrivalDate: inDays(-2) });
-    const random = vi.spyOn(Math, 'random');
-    random.mockReturnValue(0);
+  it('moves check-in to a week away, and changes nothing else in the reservation', async () => {
+    givenTestReservation('test-1', { flightNumber: 'DL1' });
+    const before = structuredClone(fake.docs.get('reservations/test-2'));
     await generate(TESTER);
-    random.mockReturnValue(0.99);
+    expect(fake.docs.get('reservations/test-2')).toEqual({
+      ...before,
+      checkinDate: checkinDateFor(),
+    });
+  });
+
+  it('picks a guest with a blank flight, and one without a link while there are any', async () => {
+    givenTestReservation('test-3', { flightNumber: 'DL1' });
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    await generate(TESTER);
+    await generate(TESTER);
     await generate(TESTER);
     expect(invitations().map(([, invitation]) => invitation.reservationId)).toEqual([
       'test-1',
       'test-2',
+      'test-1',
     ]);
   });
 
-  it('has nothing to give when no listed reservation is open', async () => {
-    givenTestReservation('test-1', { eligible: false });
-    givenTestReservation('test-2', { arrivalDate: inDays(-2) });
+  it('has nothing to give when every guest has sent a flight', async () => {
+    givenTestReservation('test-1', { flightNumber: 'DL1' });
+    givenTestReservation('test-2', { flightNumber: 'DL2' });
     expect((await generate(TESTER)).data).toEqual({ state: 'unavailable' });
     expect(invitations()).toHaveLength(0);
   });
 
-  it('stops at 500 invitations in total for the test reservations, used or not', async () => {
+  it('stops at 500 invitations in total, used or not', async () => {
     givenInvitations(300, 'test-1');
     givenInvitations(199, 'test-2');
-    givenInvitations(10, 'res-1'); // not a test reservation, so not counted
     expect((await generate(TESTER)).data).toHaveProperty('link');
     expect(await generate(TESTER)).toEqual({ status: 200, data: { state: 'unavailable' } });
-    expect(invitations()).toHaveLength(510);
+    expect(invitations()).toHaveLength(500);
   });
 
   it('never logs the link or its token', async () => {

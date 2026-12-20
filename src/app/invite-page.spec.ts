@@ -38,11 +38,12 @@ describe('InvitePage', () => {
   });
 
   it('checks the link, removes it from the address bar and welcomes the guest', async () => {
-    reply({ state: 'ok', name: 'Jordan Rivera' });
+    reply({ state: 'ok', name: 'Jordan Rivera', checkinDate: '2026-12-26' });
     await open('/invite#the-token');
     expect(JSON.parse(server.mock.calls[0][1]!.body as string)).toEqual({ token: 'the-token' });
     expect(location.hash).toBe('');
     expect(document.activeElement?.textContent).toContain('Welcome, Jordan Rivera');
+    expect(host.textContent).toContain('You check in on Sat, Dec 26, 2026.');
     expect(host.querySelector('form')).not.toBeNull();
     // Wakes the server up, with no flight details.
     expect(server).toHaveBeenCalledTimes(2);
@@ -93,7 +94,6 @@ describe('InvitePage', () => {
     ['invalid', 'That link didn’t work'],
     ['used', 'already sent'],
     ['expired', 'expired'],
-    ['replaced', 'newer link'],
     ['closed', "can't be added"],
   ])('explains a link that is %s, and shows no form', async (state, heading) => {
     reply({ state });

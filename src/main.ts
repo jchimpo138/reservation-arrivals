@@ -10,7 +10,7 @@ const routes: Routes = [
   {
     path: 'tester',
     loadComponent: () => import('./app/tester-page').then((m) => m.TesterPage),
-    title: 'Create a magic link',
+    title: 'Vacation Arrival Info',
   },
   { path: '**', redirectTo: 'invite' },
 ];
