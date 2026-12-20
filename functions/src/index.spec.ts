@@ -444,6 +444,28 @@ describe('submitFlight', () => {
       expect(logged).not.toContain(secret);
     }
   });
+
+  it('logs the reason on 403 and invalid field names on 400 without logging values or tokens', async () => {
+    givenLink({ status: 'used' });
+    await post(submitFlight, { token: TOKEN, flight: FLIGHT });
+    expect(logger.info).toHaveBeenCalledWith('Flight submission rejected', {
+      state: 'used',
+      reservationId: 'res-1',
+    });
+
+    givenLink();
+    await post(submitFlight, {
+      token: TOKEN,
+      flight: { ...FLIGHT, numOfGuests: 0, comments: 'Private note' },
+    });
+    expect(logger.info).toHaveBeenCalledWith('Flight submission invalid', {
+      reservationId: 'res-1',
+      fields: ['numOfGuests'],
+    });
+    const logged = JSON.stringify(vi.mocked(logger.info).mock.calls);
+    expect(logged).not.toContain(TOKEN);
+    expect(logged).not.toContain('Private note');
+  });
 });
 
 describe('generateMagicLink', () => {
@@ -486,7 +508,7 @@ describe('generateMagicLink', () => {
     const reply = await generate(TESTER);
     expect(reply.status).toBe(200);
     const link = (reply.data as { link: string }).link;
-    expect(link).toMatch(/^http:\/\/localhost:4300\/invite#[A-Za-z0-9_-]{43}$/);
+    expect(link).toMatch(/^http:\/\/localhost:4300\/flight#[A-Za-z0-9_-]{43}$/);
     expect(fake.verifyIdToken).toHaveBeenCalledWith('id-tester', true);
 
     const token = link.split('#')[1];
@@ -496,6 +518,20 @@ describe('generateMagicLink', () => {
     expect(invitation.status).toBe('active');
     expect(invitation.expiresAt.toMillis() - Date.now()).toBeGreaterThan(8 * DAY_MS - 60_000);
     expect(JSON.stringify([...fake.docs])).not.toContain(token);
+  });
+
+  it('shows the tester the record the link is for, as the database holds it', async () => {
+    givenTestReservation('test-1', { flightNumber: 'DL1' });
+    fake.docs.set('customers/C-test-2', { name: 'Casey Morales', email: 'casey@example.test' });
+    expect((await generate(TESTER)).data).toMatchObject({
+      record: {
+        reservationId: 'test-2',
+        checkinDate: checkinDateFor(),
+        customerId: 'C-test-2',
+        name: 'Casey Morales',
+        email: 'casey@example.test',
+      },
+    });
   });
 
   it('gives every request its own link and changes no other', async () => {

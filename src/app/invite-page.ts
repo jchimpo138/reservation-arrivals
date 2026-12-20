@@ -1,5 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, inject, Injector, signal } from '@angular/core';
+import { AgentPhone } from './agent-phone';
 import { FlightForm } from './flight-form';
 import { focusOn } from './focus-on';
 import { postJson } from './post-json';
@@ -27,22 +28,25 @@ function takeToken(): string {
 
 @Component({
   selector: 'app-invite-page',
-  imports: [DatePipe, FlightForm],
+  imports: [AgentPhone, DatePipe, FlightForm],
   // Another link opened in this tab changes only the part after #, which doesn't load the page again.
-  host: { '(window:hashchange)': 'onHashChange()' },
+  host: {
+    '(window:hashchange)': 'onHashChange()',
+    '[class.message]': "view() !== 'ok' && view() !== 'checking'",
+    '[attr.data-view]': 'view()',
+  },
   template: `
     @switch (view()) {
       @case ('no-link') {
-        <h2>Open your invitation link</h2>
-        <p>To add your flight details, open the link in the invitation email we sent you.</p>
-        <p>Reviewing this demo? <a href="/tester">Sign in to create a link.</a></p>
+        <h2>Open your personal link</h2>
+        <p>To add your flight details, open the link in the email we sent you.</p>
       }
       @case ('checking') {
         <p role="status">Checking your link…</p>
       }
       @case ('failed') {
         <h2>We couldn’t load your flight</h2>
-        <p class="notice error" role="alert">Something went wrong. Please try again.</p>
+        <p role="alert">Something went wrong. Please try again.</p>
         <button type="button" class="main" (click)="check()">Try again</button>
       }
       @case ('ok') {
@@ -60,24 +64,33 @@ function takeToken(): string {
         />
       }
       @case ('used') {
-        <h2>Your flight details were already sent</h2>
-        <p>
-          If your flight has changed, or you didn't send these details, please contact your
-          reservation agent.
+        <h2>This link has already been used to submit flight details</h2>
+        <p class="fine-print">
+          If this wasn’t you, or your flight has changed, please contact your reservation agent at
+          <app-agent-phone />.
         </p>
       }
       @case ('expired') {
         <h2>This link has expired</h2>
-        <p>Please contact your reservation agent for a new link.</p>
+        <p class="fine-print">
+          For a new link, please contact your reservation agent at <app-agent-phone />.
+        </p>
       }
       @case ('closed') {
         <h2>Flight details can't be added for this reservation</h2>
-        <p>Please contact your reservation agent.</p>
+        <p class="fine-print">Please contact your reservation agent at <app-agent-phone />.</p>
       }
       @case ('invalid') {
         <h2>That link didn’t work</h2>
-        <p>Please open the link exactly as it appears in your invitation email.</p>
+        <p>Please open the link exactly as it appears in our email.</p>
+        <p class="fine-print">
+          If it still doesn’t work, please contact your reservation agent at <app-agent-phone />.
+        </p>
       }
+    }
+    <!-- Only without a working link. Anyone else already has one. -->
+    @if (view() === 'no-link' || view() === 'invalid') {
+      <p class="fine-print">Reviewing this demo? <a href="/tester">Sign in to create a link.</a></p>
     }
   `,
 })

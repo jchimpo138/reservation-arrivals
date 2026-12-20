@@ -78,7 +78,16 @@ describe('TesterPage', () => {
   });
 
   it('creates a link with the tester’s sign-in, to open or copy', async () => {
-    server.mockResolvedValue(new Response('{"link":"https://example.test/invite#abc"}'));
+    const record = {
+      reservationId: 'MR-12345678',
+      checkinDate: '2027-01-02',
+      customerId: 'C-1001',
+      name: 'Jordan Rivera',
+      email: 'jordan.rivera@example.test',
+    };
+    server.mockResolvedValue(
+      new Response(JSON.stringify({ link: 'https://example.test/flight#abc', record })),
+    );
     const { page, press } = await open({ email: 'tester@example.test' });
     await press('button.main');
     expect(server).toHaveBeenCalledExactlyOnceWith('/api/magic-link', {
@@ -86,17 +95,38 @@ describe('TesterPage', () => {
       headers: { Authorization: 'Bearer id-token' },
     });
     expect(page.querySelector<HTMLAnchorElement>('a.main')?.href).toBe(
-      'https://example.test/invite#abc',
+      'https://example.test/flight#abc',
     );
+    expect(page.querySelector('.link-preview code')?.textContent).toBe(
+      'https://example.test/flight#abc',
+    );
+
+    const shown = () => page.querySelector('.summary')?.textContent;
+    for (const text of [
+      'MR-12345678',
+      'C-1001',
+      'Jordan Rivera',
+      'Sat, Jan 2, 2027',
+      record.email,
+      'Airline',
+      'Flight number',
+      'Arrival date',
+      'Arrival time',
+      'Number of guests',
+      'Comments',
+      'Confirmation',
+    ])
+      expect(shown(), 'the record the link is for').toContain(text);
 
     const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error());
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     await press('.actions button');
-    expect(writeText).toHaveBeenCalledWith('https://example.test/invite#abc');
+    expect(writeText).toHaveBeenCalledWith('https://example.test/flight#abc');
     expect(page.querySelector('[role="status"]')?.textContent).toBe('Copied');
     await press('.actions button');
     expect(page.querySelector('[role="status"]')?.textContent).toContain("Couldn't copy");
     expect(page.querySelector('a.main'), 'the link is still there').not.toBeNull();
+    expect(shown(), 'and so is the record').toContain('MR-12345678');
   });
 
   it.each([

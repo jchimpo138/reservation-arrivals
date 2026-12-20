@@ -9,6 +9,7 @@ import {
   type FlightField,
   type FlightInfoPayload,
 } from '../../shared/flight-validation';
+import { AgentPhone } from './agent-phone';
 import { AirlineField } from './airline-field';
 import {
   airlineNamed,
@@ -32,7 +33,7 @@ const FAILURE_TEXT: Record<Failure, string> = {
   'not-sent':
     'Your flight details were not sent. You’re not done yet. Your resort doesn’t have these details. Please try again.',
   sending: 'Your flight details are already being sent. Please wait a minute, then try again.',
-  limit: 'This link has been tried too many times. Please contact your reservation agent.',
+  limit: 'This link has been tried too many times.',
   problem:
     'There was a problem, and we can’t tell whether your flight details arrived. Please try again.',
 };
@@ -64,7 +65,7 @@ const control = <T>(field: FlightField, value: T) =>
 
 @Component({
   selector: 'app-flight-form',
-  imports: [AirlineField, Confetti, DatePipe, NgTemplateOutlet, ReactiveFormsModule],
+  imports: [AgentPhone, AirlineField, Confetti, DatePipe, NgTemplateOutlet, ReactiveFormsModule],
   host: { '(window:beforeunload)': 'warnIfUnsent($event)' },
   template: `
     @let now = status();
@@ -89,9 +90,12 @@ const control = <T>(field: FlightField, value: T) =>
     </ng-template>
     @if (now.step === 'sent') {
       <app-confetti />
-      <h2>You’re all set!</h2>
+      <div class="confirm-header">
+        <h2>Flight details received</h2>
+      </div>
       <p class="notice success" role="status">
-        We have your flight details. All that’s left is to pack and enjoy your trip!
+        Thank you—we have your arrival details on file. Your getaway is right around the corner, and
+        we look forward to welcoming you!
       </p>
       @if (now.linkLeftOpen) {
         <p>
@@ -115,12 +119,21 @@ const control = <T>(field: FlightField, value: T) =>
           [ngTemplateOutletContext]="{ $implicit: now.flight }"
         />
       </dl>
-      <p class="after-summary">If your flight changes, please contact your reservation agent.</p>
+      <p class="after-summary fine-print">
+        If your flight changes, please contact your reservation agent at <app-agent-phone />.
+      </p>
       <button type="button" (click)="print()">Print page</button>
     } @else {
       <p>Please enter your upcoming flight details.</p>
       @if (now.step === 'failed') {
-        <p class="notice error" role="alert">{{ failureText[now.reason] }}</p>
+        <p class="notice error" role="alert">
+          <span>
+            {{ failureText[now.reason] }}
+            @if (now.reason === 'limit') {
+              Please contact your reservation agent at <app-agent-phone />.
+            }
+          </span>
+        </p>
       }
       <form
         [formGroup]="form"
@@ -168,6 +181,7 @@ const control = <T>(field: FlightField, value: T) =>
               [attr.aria-invalid]="!!problem('arrivalDate')"
               aria-describedby="arrival-hint arrivalDate-error"
             />
+            <p class="field-error" id="arrivalDate-error">{{ problem('arrivalDate') }}</p>
           </div>
           <div>
             <label for="arrivalTime">Arrival time</label>
@@ -178,14 +192,11 @@ const control = <T>(field: FlightField, value: T) =>
               [attr.aria-invalid]="!!problem('arrivalTime')"
               aria-describedby="arrival-hint arrivalTime-error"
             />
+            <p class="field-error" id="arrivalTime-error">{{ problem('arrivalTime') }}</p>
           </div>
         </div>
         <div class="help">
           <p class="hint" id="arrival-hint">Use the local date and time when you land.</p>
-          <div class="halves">
-            <p class="field-error" id="arrivalDate-error">{{ problem('arrivalDate') }}</p>
-            <p class="field-error" id="arrivalTime-error">{{ problem('arrivalTime') }}</p>
-          </div>
         </div>
 
         <label for="numOfGuests">Number of guests</label>
@@ -304,10 +315,15 @@ export class FlightForm {
     if (settled !== flightNumber.value) flightNumber.setValue(settled);
   }
 
-  /** Has the browser ask before leaving, because typed details would be lost. */
+  /**
+   * Has the browser ask before leaving, because typed details would be lost. Not once the link is out
+   * of tries: they can't be sent, and browsers would also ask when the guest taps the agent's number.
+   */
   protected warnIfUnsent(event: Event) {
     const typed = Object.values(this.form.getRawValue()).some((value) => value);
-    if (typed && this.status().step !== 'sent') event.preventDefault();
+    const now = this.status();
+    const done = now.step === 'sent' || (now.step === 'failed' && now.reason === 'limit');
+    if (typed && !done) event.preventDefault();
   }
 
   /** What to say under a field: nothing until the guest has left it, or tried to send. */

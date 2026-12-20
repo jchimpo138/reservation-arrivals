@@ -86,7 +86,7 @@ describe('FlightForm', () => {
       flight: { ...DETAILS, numOfGuests: 2 },
     });
     expect(page.querySelector('form')).toBeNull();
-    expect(document.activeElement?.textContent).toContain('You’re all set!');
+    expect(document.activeElement?.textContent).toContain('Flight details received');
     expect(page.querySelector('.summary')!.textContent).toContain('res-1');
     expect(page.textContent).not.toContain("couldn't be closed");
   });
@@ -108,7 +108,7 @@ describe('FlightForm', () => {
     await settle();
     expect(page.querySelector('.summary')!.textContent).toContain('FL-7K3M9QXP');
     expect(page.textContent).toContain(
-      'If your flight changes, please contact your reservation agent.',
+      'If your flight changes, please contact your reservation agent at 1-800-TEST-NUM.',
     );
 
     const print = vi.fn();
@@ -122,7 +122,7 @@ describe('FlightForm', () => {
     type(DETAILS);
     send();
     await settle();
-    expect(page.textContent).toContain('You’re all set!');
+    expect(page.textContent).toContain('Flight details received');
     expect(page.textContent).toContain("couldn't be closed");
     expect(page.textContent, 'it was never saved').not.toContain('Confirmation');
   });
@@ -143,7 +143,7 @@ describe('FlightForm', () => {
     expect(document.activeElement?.getAttribute('role')).toBe('alert');
     expect(document.activeElement?.textContent).toContain(message);
     expect(field('airline').value).toBe('Delta');
-    expect(page.textContent).not.toContain('all set');
+    expect(page.textContent).not.toContain('Flight details received');
   });
 
   it('never claims "not sent" when the connection is lost, and can be sent again', async () => {
@@ -157,7 +157,7 @@ describe('FlightForm', () => {
     reply({ outcome: 'sent' });
     send();
     await settle();
-    expect(page.textContent).toContain('You’re all set!');
+    expect(page.textContent).toContain('Flight details received');
   });
 
   it('shows the details to check, and sends nothing before Send is pressed', async () => {
@@ -342,6 +342,15 @@ describe('FlightForm', () => {
     expect(dialog().open).toBe(false);
     await settle();
     expect(server).toHaveBeenCalledOnce();
+  });
+
+  it('gives a number to call, with no question about leaving, once the link is out of tries', async () => {
+    reply({ outcome: 'limit' }, 429);
+    type(DETAILS);
+    send();
+    await settle();
+    expect(page.querySelector('a[href^="tel:"]')?.textContent).toBe('1-800-TEST-NUM');
+    expect(asksBeforeLeaving()).toBe(false);
   });
 
   it('asks before leaving only while typed details are unsent', async () => {

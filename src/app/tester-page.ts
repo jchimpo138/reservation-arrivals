@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import { Component, inject, Injector, OnDestroy, signal } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
@@ -22,24 +23,33 @@ const CREATE_FAILED: Record<number, string> = {
   403: "This account isn't allowed to create magic links.",
 };
 
+/** What the demo user database holds for a link, as the server read it. */
+interface LinkRecord {
+  reservationId: string;
+  checkinDate: string;
+  customerId: string;
+  name?: string;
+  email?: string;
+}
+
 /** Where the tester is with signing in, or with creating a link. */
 type Status =
   | { step: 'idle' }
   | { step: 'busy' }
   | { step: 'failed'; message: string }
   // copied: what happened when the tester pressed Copy link.
-  | { step: 'ready'; link: string; copied: string };
+  | { step: 'ready'; link: string; record?: LinkRecord; copied: string };
 
 @Component({
   selector: 'app-tester-page',
-  imports: [ReactiveFormsModule],
+  imports: [DatePipe, ReactiveFormsModule],
   template: `
     @let now = status();
     @if (email() === undefined) {
       <p role="status">Loading…</p>
     } @else if (email() === null) {
       <h2>Sign in</h2>
-      <p>Use the demo account you were given.</p>
+      <p>Sign in with the demo reviewer account to generate one-time guest arrival links.</p>
       @if (now.step === 'failed') {
         <p class="notice error" role="alert">{{ now.message }}</p>
       }
@@ -77,10 +87,47 @@ type Status =
         </p>
         <a class="button main" [href]="now.link" target="_blank" rel="noopener">Open magic link</a>
         <p class="actions">
-          <button type="button" (click)="copy(now.link)">Copy link</button>
+          <button type="button" (click)="copy(now.link, now.record)">Copy link</button>
           <button type="button" (click)="create()">Create another</button>
           <span role="status">{{ now.copied }}</span>
         </p>
+        <details class="link-preview">
+          <summary>Show full link</summary>
+          <code>{{ now.link }}</code>
+        </details>
+        <p class="fine-print">
+          Tip: after submitting the form, reopen this same link to verify one-time use.
+        </p>
+        @if (now.record; as record) {
+          <h3>Who this link is for</h3>
+          <p>This is the record in the demo user database. The guest’s flight is saved to it.</p>
+          <dl class="summary">
+            <dt>Name</dt>
+            <dd>{{ record.name }}</dd>
+            <dt>Email</dt>
+            <dd>{{ record.email }}</dd>
+            <dt>Customer ID</dt>
+            <dd>{{ record.customerId }}</dd>
+            <dt>Reservation ID</dt>
+            <dd>{{ record.reservationId }}</dd>
+            <dt>Check-in</dt>
+            <dd>{{ record.checkinDate | date: 'EEE, MMM d, y' }}</dd>
+            <dt>Airline</dt>
+            <dd class="blank">null</dd>
+            <dt>Flight number</dt>
+            <dd class="blank">null</dd>
+            <dt>Arrival date</dt>
+            <dd class="blank">null</dd>
+            <dt>Arrival time</dt>
+            <dd class="blank">null</dd>
+            <dt>Number of guests</dt>
+            <dd class="blank">null</dd>
+            <dt>Comments</dt>
+            <dd class="blank">null (optional)</dd>
+            <dt>Confirmation</dt>
+            <dd class="blank">null (server-generated)</dd>
+          </dl>
+        }
       } @else {
         <p>
           The button below will create the same link that would be sent to a customer before their
@@ -135,10 +182,41 @@ type Status =
         padding: 0 0.75rem;
       }
     }
+    h3 {
+      margin: 1.25rem 0 0.25rem;
+      color: var(--strong);
+      font-size: 1.0625rem;
+    }
     .account {
       margin-top: 1.5rem;
       border-top: 1px solid #d5dbd3;
       padding-top: 0.75rem;
+    }
+    .blank {
+      color: var(--muted);
+      font-family: ui-monospace, monospace;
+      font-size: 0.875rem;
+    }
+    .link-preview {
+      margin-top: 0.75rem;
+      font-size: 0.875rem;
+
+      summary {
+        color: var(--green-dark);
+        font-weight: 700;
+        cursor: pointer;
+      }
+      code {
+        display: block;
+        margin-top: 0.5rem;
+        padding: 0.65rem 0.85rem;
+        border: 1px solid #d5dbd3;
+        border-radius: 0.75rem;
+        background: var(--page);
+        font-family: ui-monospace, monospace;
+        font-size: 0.8125rem;
+        overflow-wrap: anywhere;
+      }
     }
   `,
 })
@@ -196,11 +274,11 @@ export class TesterPage implements OnDestroy {
         method: 'POST',
         headers: { Authorization: `Bearer ${await user?.getIdToken()}` },
       });
-      const data: { link?: string; state?: string } | null = await response
+      const data: { link?: string; record?: LinkRecord; state?: string } | null = await response
         .json()
         .catch(() => null);
       if (response.ok && data?.link) {
-        this.status.set({ step: 'ready', link: data.link, copied: '' });
+        this.status.set({ step: 'ready', link: data.link, record: data.record, copied: '' });
       } else if (response.ok && data?.state === 'unavailable') {
         this.fail('No test reservations are available right now.');
       } else {
@@ -213,12 +291,12 @@ export class TesterPage implements OnDestroy {
     focusOn('app-tester-page .notice', this.injector);
   }
 
-  protected async copy(link: string) {
+  protected async copy(link: string, record?: LinkRecord) {
     const copied = await navigator.clipboard.writeText(link).then(
       () => 'Copied',
       () => "Couldn't copy. Right-click “Open magic link” to copy its link instead.",
     );
-    this.status.set({ step: 'ready', link, copied });
+    this.status.set({ step: 'ready', link, record, copied });
   }
 
   protected async signOut() {

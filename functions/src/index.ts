@@ -100,7 +100,8 @@ async function signedInUid(req: Request): Promise<string | null> {
  * POST /api/magic-link
  * For the tester page. Needs a signed-in Firebase account (401 otherwise) whose user ID is listed
  * in TESTER_UIDS (403 otherwise). Creates an invitation for a random guest whose flight is still
- * blank, moves their check-in to a week from now, and returns the link. The request body is
+ * blank, moves their check-in to a week from now, and returns the link with the database record it is
+ * for, so a tester can see that it's tied to one. The request body is
  * ignored, so the browser chooses nothing, and other invitations are never touched. At most
  * MAX_INVITATIONS are created, used or not.
  */
@@ -138,10 +139,25 @@ export const generateMagicLink = onRequest(async (req, res) => {
   batch.create(db.collection('invitations').doc(next.id), next.invitation);
   // In production the CRM would email the guest a week before check-in. Creating a link stands in
   // for that, so check-in moves to a week from now.
-  batch.update(db.collection('reservations').doc(reservationId), { checkinDate: checkinDateFor() });
+  const reservationRef = db.collection('reservations').doc(reservationId);
+  batch.update(reservationRef, { checkinDate: checkinDateFor() });
   await batch.commit();
   logger.info('Magic link created', { reservationId, uid });
-  res.json({ link: `${appUrl.value()}/invite#${next.token}` });
+
+  // Read back, so the tester sees what the database holds now.
+  const { customerId, checkinDate } = (await reservationRef.get()).data() as Reservation;
+  const customer = (await db.collection('customers').doc(customerId).get()).data() as
+    Customer | undefined;
+  res.json({
+    link: `${appUrl.value()}/flight#${next.token}`,
+    record: {
+      reservationId,
+      checkinDate,
+      customerId,
+      name: customer?.name,
+      email: customer?.email,
+    },
+  });
 });
 
 /** Claims a link for one send, unless it stopped working, is already sending or is out of tries. */
@@ -185,6 +201,10 @@ export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req,
   }
   const link = await checkLink(tokenFrom(req));
   if (link.state !== 'ok' || !link.ref || !link.invitation) {
+    logger.info('Flight submission rejected', {
+      state: link.state,
+      ...(link.invitation && { reservationId: link.invitation.reservationId }),
+    });
     res.status(403).json({ state: link.state });
     return;
   }
@@ -198,13 +218,18 @@ export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req,
     res.status(204).end();
     return;
   }
+  const { reservationId } = link.invitation;
   const checked = validateFlight(flight);
   if ('errors' in checked) {
+    const fields = Object.keys(checked.errors);
+    logger.info('Flight submission invalid', {
+      reservationId,
+      ...(fields.length ? { fields } : { extraFields: true }),
+    });
     res.status(400).json({ errors: checked.errors });
     return;
   }
 
-  const { reservationId } = link.invitation;
   const claimed = await claim(link.ref);
   if (claimed === 'sending' || claimed === 'limit') {
     logger.warn('Flight submission refused', { reservationId, reason: claimed });
@@ -212,6 +237,7 @@ export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req,
     return;
   }
   if (claimed !== 'ok') {
+    logger.info('Flight submission rejected', { state: claimed, reservationId });
     res.status(403).json({ state: claimed });
     return;
   }

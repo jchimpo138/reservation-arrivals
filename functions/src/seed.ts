@@ -53,7 +53,7 @@ async function seed() {
   for (const { id, note, issuedDaysAgo } of links) {
     const { token, id: hash, invitation } = newInvitation(id, Date.now() - issuedDaysAgo * DAY_MS);
     await db.collection('invitations').doc(hash).set(invitation);
-    console.log(`${id}  ${note}\n  ${APP_URL}/invite#${token}`);
+    console.log(`${id}  ${note}\n  ${APP_URL}/flight#${token}`);
   }
 
   await getAuth()

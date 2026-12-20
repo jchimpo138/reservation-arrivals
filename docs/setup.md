@@ -8,12 +8,15 @@ How to run this app on your own Firebase project. To try it on your computer, th
 Create `functions/.secret.local` (git-ignored) containing `FLIGHT_API_TOKEN=<token>`. Every local
 submission is then a **real one**.
 
-Without it, don't expect local submissions to succeed. The Functions emulator may also try Google
-Secret Manager and get a permission error for the demo project.
+Without it, local submissions still reach the challenge endpoint, but should be refused. The
+Functions emulator may also try Google Secret Manager and get a permission error for the demo
+project.
 
 Opening a working guest link sends the challenge endpoint an empty wake-up request, even locally.
 
 ## Setting up a Firebase project
+
+Install the dependencies first: `npm install` and `npm --prefix functions install`.
 
 1. Create a Firebase project on the Blaze plan and set a budget alert. Don't `firebase use` it:
    pass `--project <project-id>` instead, so the local default stays the demo project.
@@ -33,8 +36,9 @@ Opening a working guest link sends the challenge endpoint an empty wake-up reque
    the challenge endpoint's token when asked.
 7. [Load the made-up guests](#loading-the-guests). The tester page only picks reservations whose
    flight is blank.
-8. Run `firebase deploy --project <project-id>`, which builds the app first. On a new project the
-   first deploy stops before releasing the site: run
+8. Run `firebase deploy --project <project-id>`, which builds the app first. On a new project, the
+   first deploy asks how many days to keep old container images: accept the default. If it can't
+   ask, such as in CI, it stops before releasing the site: run
    `firebase functions:artifacts:setpolicy --project <project-id> --location us-central1`, then
    deploy again.
 9. Sign in at `<site-url>/tester`, create a link and open it.
@@ -80,5 +84,5 @@ collections:
   details are sent with it, `attempts` and `sendingUntil`
 
 A link works through the end of check-in day. One that can't be used is `invalid`, `used` (the
-guest's flight was already sent), `expired` or `closed` (check-in day is over, or there's no such
-reservation).
+guest's flight was already sent), `expired` (created more than 8 days ago) or `closed` (check-in day
+is over, or there's no such reservation).

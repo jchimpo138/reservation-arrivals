@@ -33,13 +33,13 @@ describe('InvitePage', () => {
     host.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    history.replaceState(null, '', '/invite');
+    history.replaceState(null, '', '/flight');
     sessionStorage.clear();
   });
 
   it('checks the link, removes it from the address bar and welcomes the guest', async () => {
     reply({ state: 'ok', name: 'Jordan Rivera', checkinDate: '2026-12-26' });
-    await open('/invite#the-token');
+    await open('/flight#the-token');
     expect(JSON.parse(server.mock.calls[0][1]!.body as string)).toEqual({ token: 'the-token' });
     expect(location.hash).toBe('');
     expect(document.activeElement?.textContent).toContain('Welcome, Jordan Rivera');
@@ -52,21 +52,21 @@ describe('InvitePage', () => {
   });
 
   it('asks for a link, without calling the server, when there is none', async () => {
-    await open('/invite');
-    expect(host.textContent).toContain('Open your invitation link');
+    await open('/flight');
+    expect(host.textContent).toContain('Open your personal link');
     expect(host.querySelector('a')?.getAttribute('href')).toBe('/tester');
     expect(server).not.toHaveBeenCalled();
   });
 
   it('brings the form back when the page is reloaded, using the latest link', async () => {
     reply({ state: 'ok', name: 'Jordan Rivera' });
-    await open('/invite#first-token');
+    await open('/flight#first-token');
     host.remove();
-    await open('/invite#latest-token');
+    await open('/flight#latest-token');
     host.remove();
     server.mockClear();
 
-    await open('/invite');
+    await open('/flight');
     expect(JSON.parse(server.mock.calls[0][1]!.body as string)).toEqual({ token: 'latest-token' });
     expect(host.querySelector('form')).not.toBeNull();
   });
@@ -82,39 +82,49 @@ describe('InvitePage', () => {
       clear: () => undefined,
     });
     reply({ state: 'ok', name: 'Jordan Rivera' });
-    await open('/invite#the-token');
+    await open('/flight#the-token');
     expect(host.querySelector('form')).not.toBeNull();
     host.remove();
 
-    await open('/invite');
-    expect(host.textContent).toContain('Open your invitation link');
+    await open('/flight');
+    expect(host.textContent).toContain('Open your personal link');
   });
 
   it.each([
     ['invalid', 'That link didn’t work'],
-    ['used', 'already sent'],
+    ['used', 'already been used'],
     ['expired', 'expired'],
     ['closed', "can't be added"],
   ])('explains a link that is %s, and shows no form', async (state, heading) => {
     reply({ state });
-    await open('/invite#the-token');
+    await open('/flight#the-token');
     expect(document.activeElement?.tagName).toBe('H2');
     expect(document.activeElement?.textContent).toContain(heading);
     expect(host.querySelector('form')).toBeNull();
     expect(server, 'nothing to wake up').toHaveBeenCalledOnce();
   });
 
+  it.each(['invalid', 'used', 'expired', 'closed'])(
+    'gives a number to call for a link that is %s',
+    async (state) => {
+      reply({ state });
+      await open('/flight#the-token');
+      expect(host.textContent).toContain('contact your reservation agent');
+      expect(host.querySelector('a[href^="tel:"]')?.textContent).toBe('1-800-TEST-NUM');
+    },
+  );
+
   it('tells a guest with a used link whom to contact', async () => {
     reply({ state: 'used' });
-    await open('/invite#the-token');
+    await open('/flight#the-token');
     expect(host.textContent!.replace(/\s+/g, ' ')).toContain(
-      "If your flight has changed, or you didn't send these details, please contact your reservation agent.",
+      'If this wasn’t you, or your flight has changed, please contact your reservation agent at 1-800-TEST-NUM.',
     );
   });
 
   it('swaps the welcome for the confirmation once the details are sent', async () => {
     reply({ state: 'ok', name: 'Jordan Rivera' });
-    const { settle } = await open('/invite#the-token');
+    const { settle } = await open('/flight#the-token');
     const values = {
       airline: 'Delta',
       flightNumber: 'DL1234',
@@ -135,14 +145,14 @@ describe('InvitePage', () => {
     host.querySelector<HTMLButtonElement>('dialog button.main')!.click();
     await settle();
     expect([...host.querySelectorAll('h2')].map((h2) => h2.textContent)).toEqual([
-      'You’re all set!',
+      'Flight details received',
     ]);
     expect(host.querySelector('.summary')!.textContent).toContain('Jordan Rivera');
   });
 
   it('can try again when the check fails', async () => {
     server.mockRejectedValueOnce(new TypeError('network'));
-    const { settle } = await open('/invite#the-token');
+    const { settle } = await open('/flight#the-token');
     expect(document.activeElement?.textContent).toContain('couldn’t load');
 
     reply({ state: 'ok', name: 'Jordan Rivera' });
@@ -155,12 +165,12 @@ describe('InvitePage', () => {
     const reload = vi
       .spyOn(InvitePage.prototype as unknown as { reload(): void }, 'reload')
       .mockImplementation(() => undefined);
-    await open('/invite');
+    await open('/flight');
 
     window.dispatchEvent(new Event('hashchange'));
     expect(reload).not.toHaveBeenCalled();
 
-    history.replaceState(null, '', '/invite#another-token');
+    history.replaceState(null, '', '/flight#another-token');
     window.dispatchEvent(new Event('hashchange'));
     expect(reload).toHaveBeenCalledOnce();
   });
