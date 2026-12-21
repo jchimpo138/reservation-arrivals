@@ -4,6 +4,14 @@ import type { FlightInfoPayload } from '../../shared/flight-validation';
 export const CHALLENGE_URL = 'https://us-central1-crm-sdk.cloudfunctions.net/flightInfoChallenge';
 
 /**
+ * Where to send flights. Only in the emulator can the local settings (CHALLENGE_URL) point
+ * elsewhere, such as the challenge stub. Deployed code always uses the real one.
+ */
+export function challengeUrl(env = process.env): string {
+  return (env.FUNCTIONS_EMULATOR === 'true' && env.CHALLENGE_URL) || CHALLENGE_URL;
+}
+
+/**
  * - sent: the challenge endpoint replied 200 with body `true`, the only reply known to mean
  *   success.
  * - not-accepted: the challenge endpoint rejected the details (422). Nothing was stored.
@@ -24,7 +32,7 @@ export function outcomeOf(status: number, body: string): Outcome {
  * over 10 seconds. The challenge endpoint answers a GET without doing anything, so this carries no
  * token and no guest details.
  */
-export async function wakeChallenge(url = CHALLENGE_URL): Promise<void> {
+export async function wakeChallenge(url = challengeUrl()): Promise<void> {
   try {
     await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(30_000) });
   } catch {
@@ -39,7 +47,7 @@ export async function sendToChallenge(
   flight: FlightInfoPayload,
   token: string,
   candidate: string,
-  url = CHALLENGE_URL,
+  url = challengeUrl(),
 ): Promise<Outcome> {
   let outcome: Outcome;
   let status: number | undefined;

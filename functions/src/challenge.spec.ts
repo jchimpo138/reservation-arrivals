@@ -3,7 +3,13 @@ import type { AddressInfo } from 'node:net';
 import { logger } from 'firebase-functions';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FlightInfoPayload } from '../../shared/flight-validation';
-import { CHALLENGE_URL, outcomeOf, sendToChallenge, wakeChallenge } from './challenge';
+import {
+  CHALLENGE_URL,
+  challengeUrl,
+  outcomeOf,
+  sendToChallenge,
+  wakeChallenge,
+} from './challenge';
 
 describe('outcomeOf', () => {
   it.each([
@@ -84,6 +90,15 @@ describe('sendToChallenge', () => {
     expect(CHALLENGE_URL).toBe(
       'https://us-central1-crm-sdk.cloudfunctions.net/flightInfoChallenge',
     );
+    expect(challengeUrl({})).toBe(CHALLENGE_URL);
+  });
+
+  it('lets only the emulator send somewhere else', () => {
+    const stub = 'http://127.0.0.1:5201/demo/us-central1/challengeStub';
+    expect(challengeUrl({ FUNCTIONS_EMULATOR: 'true', CHALLENGE_URL: stub })).toBe(stub);
+    expect(challengeUrl({ FUNCTIONS_EMULATOR: 'true' })).toBe(CHALLENGE_URL);
+    // Deployed, a stray setting changes nothing.
+    expect(challengeUrl({ CHALLENGE_URL: stub })).toBe(CHALLENGE_URL);
   });
 
   it('POSTs the exact payload with the token and candidate headers', async () => {

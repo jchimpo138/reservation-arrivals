@@ -60,7 +60,13 @@ async function seed() {
     .deleteUser(TESTER.uid)
     .catch(() => undefined); // not there yet
   await getAuth().createUser(TESTER);
-  console.log(`tester page: sign in as ${TESTER.email} / ${TESTER.password} (emulator only)`);
+  console.log(
+    `tester page: ${APP_URL}/tester, sign in as ${TESTER.email} / ${TESTER.password} (emulator only)`,
+  );
+  console.log(
+    'Flights go to a challenge stub. For a failure, put test:422, test:401, test:500,',
+    'test:false or test:no-reply in Comments.',
+  );
 }
 
 seed().catch((error) => {

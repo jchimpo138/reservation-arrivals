@@ -10,6 +10,7 @@ are sent to the challenge endpoint, the flight-info test API provided for this a
 Built with Angular, Firebase Hosting, Cloud Functions, Firestore and Firebase Authentication.
 Styled after `mrgvacationpackages.com`: its green, Oswald and Lato.
 
+<!-- prettier-ignore -->
 | 1. Tester creates a link | 2. Guest enters flight |
 | :---: | :---: |
 | ![Tester page with generated magic link and database record](docs/screenshots/01-tester-link.png) | ![Guest flight form pre-filled with check-in date](docs/screenshots/02-flight-form.png) |
@@ -101,9 +102,10 @@ flowchart LR
   visible to every browser, so the Angular app never sees the API token.
 - **Stored in Google Secret Manager:** `FLIGHT_API_TOKEN` is bound via `defineSecret` only to
   `submitFlight`, which attaches it server-side when forwarding the validated payload.
-- **Committed `.env` files hold no secrets:** `functions/.env.*` only contains public/non-secret
-  settings (`APP_URL`, `CANDIDATE_NAME`, and `TESTER_UIDS`). Local testing uses a git-ignored
-  `functions/.secret.local`.
+- **No file in this repository contains the token.** `functions/.env.*` hold only non-secret
+  settings (`APP_URL`, `CANDIDATE_NAME`, `TESTER_UIDS`, and locally `CHALLENGE_URL`). Firebase's
+  emulator needs a git-ignored `functions/.secret.local` to start; `npm run dev` creates it with a
+  placeholder (`local-placeholder-not-a-token`) that only goes to the local stub.
 
 ## What the challenge endpoint actually does
 
@@ -119,34 +121,39 @@ turns a `POST` into a `GET`), and only marks a link used on an exact `200` + `tr
 
 ## Where things are
 
-| Path        | What it holds                                                                                              |
-| ----------- | ---------------------------------------------------------------------------------------------------------- |
-| `src/app`   | The Angular app: `invite-page`, `flight-form` and `tester-page`                                            |
-| `shared`    | The flight validation rules, used by the form and the server                                               |
-| `functions` | The three Cloud Functions (`index.ts`), link rules and the call to the challenge endpoint (`challenge.ts`) |
-| `docs`      | [Setting up and running a Firebase project](docs/setup.md) for this app                                    |
+| Path        | What it holds                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------- |
+| `src/app`   | The Angular app: `invite-page`, `flight-form` and `tester-page`                                               |
+| `shared`    | The flight validation rules, used by the form and the server                                                  |
+| `functions` | The Cloud Functions (`index.ts`), link rules, the challenge endpoint call (`challenge.ts`) and its local stub |
+| `scripts`   | `local-setup.mjs`, which `npm run dev` runs to create the local placeholder token file                        |
+| `docs`      | [Setting up and running a Firebase project](docs/setup.md) for this app, and the README screenshots           |
 
 ## Run it locally
 
 You need Node.js 22.22.3+, 24.15+ or 26+, Java 25 or later, and Firebase CLI 16 or later.
 
 ```sh
-npm install
-npm --prefix functions install
-npm run build
-npm --prefix functions run build
-firebase emulators:start --project demo-reservation-arrivals
+npm install   # also installs the server's packages in functions/
+npm run dev
 ```
 
-Then, in two more terminals:
+`npm run dev` builds everything, starts the emulators, fills them with made-up guests and serves
+the app at <http://localhost:4300>, all in one terminal. Ctrl+C stops it all. (On Windows, the
+terminal may then close by itself; that's harmless, since everything has already stopped.) It
+prints:
 
-```sh
-npm --prefix functions run seed   # prints guest links and a local tester sign-in
-npm start                         # http://localhost:4300
-```
+- **Guest links:** Ctrl+click the one marked "ready to use" to open the form. The others show an
+  expired and a closed link.
+- **A tester sign-in** for <http://localhost:4300/tester>, where you can create more links (up to
+  500).
 
-You can create and open links without the API token, but sending a flight needs it. See [sending
-from your computer](docs/setup.md#sending-from-your-computer).
+Flights go to a stub of the challenge endpoint (a stand-in that gives set replies) in the
+emulator, so no token is needed and nothing reaches the real API. It answers `true`. To see a
+failure, put `test:422`, `test:401`, `test:500`, `test:false` or `test:no-reply` in Comments. A
+failed send keeps the link working, so one link can try them all. The Emulator UI at
+<http://localhost:4010> shows the stored data and the server logs. See [sending from your
+computer](docs/setup.md#sending-from-your-computer).
 
 ## Tests
 

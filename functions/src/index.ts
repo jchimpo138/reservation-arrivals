@@ -21,6 +21,7 @@ import {
   type Reservation,
 } from './invitations';
 import { sendToChallenge, wakeChallenge } from './challenge';
+import { answerAsChallengeStub } from './challenge-stub';
 
 // At most 5 copies of each function run at once, which keeps the bill bounded.
 setGlobalOptions({ region: 'us-central1', maxInstances: 5 });
@@ -276,3 +277,10 @@ export const submitFlight = onRequest({ secrets: [flightApiToken] }, async (req,
   }
   res.json({ ...reply, ...(confirmationNumber && { confirmationNumber }) });
 });
+
+/**
+ * Emulator only: a stand-in for the challenge endpoint, which the local settings point
+ * submitFlight at (CHALLENGE_URL). Outside the emulator this is undefined, so it is never deployed.
+ */
+export const challengeStub =
+  process.env.FUNCTIONS_EMULATOR === 'true' ? onRequest(answerAsChallengeStub) : undefined;

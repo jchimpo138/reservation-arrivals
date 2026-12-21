@@ -5,18 +5,34 @@ How to run this app on your own Firebase project. To try it on your computer, th
 
 ## Sending from your computer
 
-Create `functions/.secret.local` (git-ignored) containing `FLIGHT_API_TOKEN=<token>`. Every local
-submission is then a **real one**.
+Locally, `CHALLENGE_URL` in `functions/.env.demo-reservation-arrivals` points `submitFlight` at
+`challengeStub`, a stand-in that exists only in the emulator. Deployed code ignores
+`CHALLENGE_URL` and always uses the real endpoint, and `challengeStub` is never deployed.
 
-Without it, local submissions still reach the challenge endpoint, but should be refused. The
-Functions emulator may also try Google Secret Manager and get a permission error for the demo
-project.
+The stub answers `true`, so the guest sees the confirmation. Put one of these in Comments to see
+another reply:
 
-Opening a working guest link sends the challenge endpoint an empty wake-up request, even locally.
+| In Comments     | The stub answers    | The guest sees                         |
+| --------------- | ------------------- | -------------------------------------- |
+| `test:422`      | 422                 | Not accepted                           |
+| `test:401`      | 401 (a wrong token) | Not sent, and the server logs an error |
+| `test:500`      | 500                 | A problem: may or may not have arrived |
+| `test:false`    | 200 `false`         | A problem: may or may not have arrived |
+| `test:no-reply` | nothing for 35 s    | A problem, after the 30-second timeout |
+
+The emulator still needs `functions/.secret.local` (git-ignored) to start `submitFlight`. Any value
+works, because it only goes to the stub: `npm run dev` runs `scripts/local-setup.mjs`, which creates
+it with the placeholder `local-placeholder-not-a-token` when it's missing and never changes one
+that exists.
+
+To send for real from your computer, put the real token in `functions/.secret.local` and delete the
+`CHALLENGE_URL` line from `functions/.env.demo-reservation-arrivals`. Put it back afterwards, and
+never commit that change. Every local submission is then a **real one**, and opening a working guest
+link sends the challenge endpoint an empty wake-up request.
 
 ## Setting up a Firebase project
 
-Install the dependencies first: `npm install` and `npm --prefix functions install`.
+Install the dependencies first: `npm install`, which also installs `functions/`.
 
 1. Create a Firebase project on the Blaze plan and set a budget alert. Don't `firebase use` it:
    pass `--project <project-id>` instead, so the local default stays the demo project.
