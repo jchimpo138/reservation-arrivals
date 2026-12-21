@@ -10,8 +10,12 @@ const LAST_NAMES =
   'Rivera Brooks Nguyen Patel Morales Bennett Coleman Foster Griffin Hayes Jensen Keller Lawson Mercer Novak Ortiz Porter Ramsey Sutton Walsh'.split(
     ' ',
   );
+// Never change CUSTOMERS: reservation i belongs to customer i % CUSTOMERS, so a new value would
+// give reservations already in a database new owners here but not there.
 const CUSTOMERS = 180;
-const RESERVATIONS = 200; // So the first 20 customers have two.
+// As many as generateMagicLink's 500 invitations, so every link gets its own reservation. The
+// first 140 customers have three, the rest two.
+const RESERVATIONS = 500;
 const DAY_MS = 86_400_000;
 
 /** The same customers and reservations every time for the same day. */

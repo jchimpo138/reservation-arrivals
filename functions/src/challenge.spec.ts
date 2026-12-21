@@ -80,7 +80,7 @@ describe('sendToChallenge', () => {
   const send = (path: string) =>
     sendToChallenge(flight, 'test-token', 'Test Candidate', base + path);
 
-  it('defaults to the real the challenge endpoint endpoint', () => {
+  it('defaults to the real challenge endpoint', () => {
     expect(CHALLENGE_URL).toBe(
       'https://us-central1-crm-sdk.cloudfunctions.net/flightInfoChallenge',
     );

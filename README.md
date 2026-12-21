@@ -36,14 +36,19 @@ The tradeoff is that anyone holding the link can use it—including someone on a
 finds it in browser history. So each link works for one successful submission and stops working
 after check-in day. Because the link goes out 7 days before an international trip for resort pickup,
 it opens to the guest's name, their check-in date, and `arrivalDate` pre-filled from check-in (with
-a gentle heads-up if they pick another day, such as a flight landing after midnight). The reservation
-ID appears only on the confirmation, after a flight is sent.
+a gentle heads-up if they pick another day, such as a flight landing after midnight).
+
+The challenge payload has no guest or booking ID, so the details alone can't say whose pickup they're
+for. The link supplies that: it belongs to one reservation, and the server saves the flight there.
+The browser never chooses or sees which reservation it is until the flight is sent. In production,
+the real endpoint would take the reservation ID with the flight, and the CRM would keep the record,
+so the demo database here wouldn't be needed.
 
 ## How it works
 
 In production, the CRM would hold the reservation and email the guest their link. I don't have
 access to it, so a **demo user database** in Firestore stands in for it. It holds what I assume the
-CRM knows: 180 made-up customers (name and email address) and their 200 reservations (ID and
+CRM knows: 180 made-up customers (name and email address) and their 500 reservations (ID and
 check-in date), since a customer can have more than one. Each reservation's flight details are blank
 until the form fills them in.
 
@@ -160,6 +165,19 @@ Both use stand-ins for the challenge endpoint, so they never call the real API a
 - **No email is sent.** The tester page stands in for it.
 - **A retry can send details twice.** If the API doesn't reply clearly, the first try may have
   arrived, and the API has no way to check.
+- **A lost reply can look like someone else used the link.** If the guest's connection drops after
+  the details arrive, they're asked to try again, and the retry is told the link was already used.
+  With the reservation ID in the payload, the real endpoint could confirm it was the guest's own
+  flight.
 - **Flights aren't looked up.** The form checks the format, and points out when a flight number
   doesn't match the airline, but not whether the flight exists.
 - **A sent flight can't be changed here.** The guest would contact their reservation agent.
+
+## Next steps
+
+- **Send links from Monster Reservations' CRM.** It already has the guest and their reservation, so
+  it would create each link and email it 7 days before check-in, replacing the tester page.
+- **Let guests ask for a new link.** The guest enters their reservation number, and if it matches,
+  a new link goes to the email address on file. The page says the same thing whether or not it
+  matched, so it can't be used to find reservations or email addresses. This covers a lost or
+  expired link, and lets a guest update a flight they already sent.

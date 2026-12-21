@@ -51,9 +51,10 @@ there. The policy blocks the Auth emulator, so sign in to the local tester page 
 
 ## Loading the guests
 
-This script adds the 180 made-up customers and their 200 reservations to the demo user database. It
+This script adds the 180 made-up customers and their 500 reservations to the demo user database. It
 only adds what is missing, so it never changes a record that is already there or erases a flight.
-It's a dry run unless you add `--write`.
+On a database loaded when there were 200 reservations, it adds just the 300 new ones. It's a dry run
+unless you add `--write`.
 
 ```sh
 npm --prefix functions run load-guests -- --project <project-id>           # shows what it would add

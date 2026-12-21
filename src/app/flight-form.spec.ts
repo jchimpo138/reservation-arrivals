@@ -160,6 +160,23 @@ describe('FlightForm', () => {
     expect(page.textContent).toContain('Flight details received');
   });
 
+  it('sends nothing while offline, says so, and sends once back online', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    type(DETAILS);
+    send();
+    await settle();
+    expect(server).not.toHaveBeenCalled();
+    expect(document.activeElement?.getAttribute('role')).toBe('alert');
+    expect(document.activeElement?.textContent).toContain('You’re offline');
+    expect(field('airline').value).toBe('Delta');
+
+    online.mockReturnValue(true);
+    reply({ outcome: 'sent' });
+    send();
+    await settle();
+    expect(page.textContent).toContain('Flight details received');
+  });
+
   it('shows the details to check, and sends nothing before Send is pressed', async () => {
     type({ ...DETAILS, flightNumber: 'dl 1234', comments: 'Late arrival' });
     review();

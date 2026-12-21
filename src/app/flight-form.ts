@@ -25,9 +25,11 @@ import { focusOn } from './focus-on';
 import type { LinkState } from './invite-page';
 import { postJson } from './post-json';
 
-type Failure = 'not-accepted' | 'not-sent' | 'sending' | 'limit' | 'problem';
+type Failure = 'offline' | 'not-accepted' | 'not-sent' | 'sending' | 'limit' | 'problem';
 
 const FAILURE_TEXT: Record<Failure, string> = {
+  offline:
+    'Your flight details were not sent. You’re not done yet. You’re offline. Please check your connection and try again.',
   'not-accepted':
     'Your flight details were not sent. You’re not done yet. These details weren’t accepted. Please change what’s wrong and send them again.',
   'not-sent':
@@ -382,6 +384,12 @@ export class FlightForm {
     if (performance.now() - this.reviewingSince < 500) return;
     this.reviewing.set(undefined);
     dialog.close();
+    // Only "offline" can be trusted: a browser that says it's online may still have no connection,
+    // which ends as "problem" below.
+    if (!navigator.onLine) {
+      this.showFailure('offline');
+      return;
+    }
     this.status.set({ step: 'sending' });
     try {
       const { status: code, data } = await postJson<{

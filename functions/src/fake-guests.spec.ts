@@ -16,8 +16,8 @@ describe('fakeGuests', () => {
     });
   });
 
-  it('gives 200 different reservations, all waiting for a flight', () => {
-    expect(new Set(reservations.map(({ id }) => id)).size).toBe(200);
+  it('gives 500 different reservations, all waiting for a flight', () => {
+    expect(new Set(reservations.map(({ id }) => id)).size).toBe(500);
     expect(reservations.every(({ id }) => /^MR-\d{8}$/.test(id))).toBe(true);
     expect(reservations.every(({ data }) => isOpen(data, NOW))).toBe(true);
     expect(reservations[0]).toEqual({
@@ -36,9 +36,16 @@ describe('fakeGuests', () => {
     });
   });
 
-  it('gives every customer a reservation, and some of them two', () => {
+  it('gives every customer two or three reservations', () => {
     const owners = reservations.map(({ data }) => data.customerId);
     expect(new Set(owners)).toEqual(new Set(customers.map(({ id }) => id)));
-    expect(owners.filter((id) => id === 'C-1001')).toHaveLength(2);
+    expect(owners.filter((id) => id === 'C-1001')).toHaveLength(3);
+    expect(owners.filter((id) => id === 'C-1180')).toHaveLength(2);
+  });
+
+  it('keeps the first 200 reservations as they were, so loading more never changes them', () => {
+    // Reservation 180 was C-1001's second when there were 200.
+    expect(reservations[180].data.customerId).toBe('C-1001');
+    expect(reservations[199]).toMatchObject({ id: 'MR-64659919', data: { customerId: 'C-1020' } });
   });
 });
