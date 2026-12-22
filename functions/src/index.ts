@@ -1,6 +1,11 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore, type DocumentReference } from 'firebase-admin/firestore';
+import {
+  FieldPath,
+  getFirestore,
+  type DocumentReference,
+  type QueryDocumentSnapshot,
+} from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { defineSecret, defineString } from 'firebase-functions/params';
 import { setGlobalOptions } from 'firebase-functions/v2';
@@ -14,7 +19,6 @@ import {
   newConfirmationNumber,
   newInvitation,
   listSetting,
-  pickReservation,
   BLANK_FLIGHT,
   type Customer,
   type Invitation,
@@ -40,8 +44,74 @@ const candidateName = defineString('CANDIDATE_NAME');
 const flightApiToken = defineSecret('FLIGHT_API_TOKEN');
 /** The most invitations ever kept; after that, none are available. */
 const MAX_INVITATIONS = 500;
+/** How many reservations generateMagicLink reads per page when scanning from a random cursor. */
+const RESERVATION_PAGE_SIZE = 5;
 /** Firebase Auth user IDs allowed to create magic links, e.g. `tester-1`. Empty: nobody. */
 const testerUids = defineString('TESTER_UIDS', { default: '' });
+
+/** A random ID in fakeGuests()'s MR-40000000..MR-89999999 range, used as a cursor. */
+function randomReservationCursor(): string {
+  return `MR-${40_000_000 + Math.floor(Math.random() * 50_000_000)}`;
+}
+
+/**
+ * Picks an open (blank-flight) reservation starting from a random document-ID cursor and wrapping
+ * around to the start of the collection. Prefers a reservation without an existing invitation
+ * across the entire collection before falling back to an already-invited open reservation.
+ */
+async function pickOpenReservation(
+  cursor = randomReservationCursor(),
+): Promise<{ id: string; data: Reservation } | null> {
+  const reservations = db.collection('reservations');
+  const invitations = db.collection('invitations');
+  const seen = new Set<string>();
+  let fallback: { id: string; data: Reservation } | null = null;
+
+  const scanRange = async (op: '>=' | '<') => {
+    let lastDoc: QueryDocumentSnapshot | undefined;
+    while (true) {
+      let query = reservations
+        .where('flightNumber', '==', null)
+        .where(FieldPath.documentId(), op, cursor)
+        .orderBy(FieldPath.documentId())
+        .limit(RESERVATION_PAGE_SIZE);
+      if (lastDoc) query = query.startAfter(lastDoc);
+
+      const snap = await query.get();
+      if (snap.empty) return null;
+
+      const open: { id: string; data: Reservation }[] = [];
+      for (const doc of snap.docs) {
+        if (seen.has(doc.id)) continue;
+        seen.add(doc.id);
+        const data = doc.data() as Reservation;
+        if (data.flightNumber === null) open.push({ id: doc.id, data });
+      }
+
+      if (open.length > 0) {
+        const invitedSnap = await invitations
+          .where(
+            'reservationId',
+            'in',
+            open.map((r) => r.id),
+          )
+          .select('reservationId')
+          .get();
+        const invitedIds = new Set(
+          invitedSnap.docs.map((doc) => doc.get('reservationId') as string),
+        );
+        const uninvited = open.find((r) => !invitedIds.has(r.id));
+        if (uninvited) return uninvited;
+        fallback ??= open[0];
+      }
+
+      if (snap.docs.length < RESERVATION_PAGE_SIZE) return null;
+      lastDoc = snap.docs[snap.docs.length - 1];
+    }
+  };
+
+  return (await scanRange('>=')) ?? (await scanRange('<')) ?? fallback;
+}
 
 /**
  * The token from a JSON request body like {"token": "..."}. Anything else, including a plain
@@ -122,39 +192,38 @@ export const generateMagicLink = onRequest(async (req, res) => {
     return;
   }
 
-  const [waiting, invitations] = await Promise.all([
-    db.collection('reservations').where('flightNumber', '==', null).select().get(),
-    db.collection('invitations').select('reservationId').get(),
-  ]);
-  const reservationId = pickReservation(
-    waiting.docs.map((doc) => doc.id),
-    new Set(invitations.docs.map((doc) => doc.get('reservationId') as string)),
-  );
-  if (!reservationId || invitations.size >= MAX_INVITATIONS) {
+  const invitationCount = (await db.collection('invitations').count().get()).data().count;
+  if (invitationCount >= MAX_INVITATIONS) {
     res.json({ state: 'unavailable' });
     return;
   }
 
+  const picked = await pickOpenReservation();
+  if (!picked) {
+    res.json({ state: 'unavailable' });
+    return;
+  }
+
+  const { id: reservationId, data: reservation } = picked;
+  const checkinDate = checkinDateFor();
   const next = newInvitation(reservationId);
   const batch = db.batch(); // Both changes or neither.
   batch.create(db.collection('invitations').doc(next.id), next.invitation);
   // In production the CRM would email the guest a week before check-in. Creating a link stands in
   // for that, so check-in moves to a week from now.
-  const reservationRef = db.collection('reservations').doc(reservationId);
-  batch.update(reservationRef, { checkinDate: checkinDateFor() });
+  batch.update(db.collection('reservations').doc(reservationId), { checkinDate });
   await batch.commit();
   logger.info('Magic link created', { reservationId, uid });
 
-  // Read back, so the tester sees what the database holds now.
-  const { customerId, checkinDate } = (await reservationRef.get()).data() as Reservation;
-  const customer = (await db.collection('customers').doc(customerId).get()).data() as
-    Customer | undefined;
+  const customer = (await db.collection('customers').doc(reservation.customerId).get()).data() as
+    | Customer
+    | undefined;
   res.json({
     link: `${appUrl.value()}/flight#${next.token}`,
     record: {
       reservationId,
       checkinDate,
-      customerId,
+      customerId: reservation.customerId,
       name: customer?.name,
       email: customer?.email,
     },
