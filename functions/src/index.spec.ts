@@ -3,7 +3,6 @@
 // database or Google.
 import { FieldPath, Timestamp } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
-import { declaredParams } from 'firebase-functions/params';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BLANK_FLIGHT,
@@ -225,7 +224,6 @@ beforeEach(() => {
   fake.sendToChallenge.mockReset();
   fake.wakeChallenge.mockReset();
   fake.verifyIdToken.mockReset();
-  delete process.env['TESTER_EMAILS'];
   vi.spyOn(logger, 'info').mockImplementation(() => {});
   vi.spyOn(logger, 'warn').mockImplementation(() => {});
   vi.spyOn(logger, 'error').mockImplementation(() => {});
@@ -824,13 +822,12 @@ describe('generateMagicLink', () => {
     }
   });
 
-  it('authorizes an approved verified Google tester and still enforces authorization independently', async () => {
-    process.env['TESTER_EMAILS'] = 'approved.google@example.test';
+  it('authorizes verified @monsterrg.com Google testers and still enforces authorization independently', async () => {
     fake.verifyIdToken.mockImplementation(async (idToken: string) => {
       if (idToken === 'google-ok') {
         return {
           uid: 'google-uid-1',
-          email: 'Approved.Google@Example.Test',
+          email: 'Employee.One@MonsterRG.com',
           email_verified: true,
           firebase: { sign_in_provider: 'google.com' },
         };
@@ -838,9 +835,25 @@ describe('generateMagicLink', () => {
       if (idToken === 'google-denied') {
         return {
           uid: 'google-uid-2',
-          email: 'other@example.test',
+          email: 'other@gmail.com',
           email_verified: true,
           firebase: { sign_in_provider: 'google.com' },
+        };
+      }
+      if (idToken === 'google-lookalike') {
+        return {
+          uid: 'google-uid-3',
+          email: 'employee@notmonsterrg.com',
+          email_verified: true,
+          firebase: { sign_in_provider: 'google.com' },
+        };
+      }
+      if (idToken === 'password-monster') {
+        return {
+          uid: 'password-uid-unlisted',
+          email: 'employee@monsterrg.com',
+          email_verified: true,
+          firebase: { sign_in_provider: 'password' },
         };
       }
       throw new Error('auth/id-token-revoked');
@@ -852,26 +865,16 @@ describe('generateMagicLink', () => {
     expect(fake.verifyIdToken).toHaveBeenCalledWith('google-ok', true);
 
     fake.reads = 0;
-    const denied = await generate('Bearer google-denied');
-    expect(denied).toEqual({ status: 403, data: { error: 'not-a-tester' } });
+    for (const deniedToken of ['google-denied', 'google-lookalike', 'password-monster']) {
+      const denied = await generate(`Bearer ${deniedToken}`);
+      expect(denied).toEqual({ status: 403, data: { error: 'not-a-tester' } });
+    }
     expect(fake.reads).toBe(0);
     expect(invitations()).toHaveLength(1);
 
     const revoked = await generate('Bearer revoked-token');
     expect(revoked).toEqual({ status: 401, data: { error: 'sign-in-required' } });
     expect(invitations()).toHaveLength(1);
-  });
-
-  it('keeps existing UID authorization working when TESTER_EMAILS is missing or fails to load', async () => {
-    const testerEmailsParam = declaredParams.find((p) => p.name === 'TESTER_EMAILS');
-    expect(testerEmailsParam).toBeDefined();
-    vi.spyOn(testerEmailsParam!, 'value').mockImplementation(() => {
-      throw new Error('secret-store-unavailable');
-    });
-
-    const reply = await generate(TESTER);
-    expect(reply.status).toBe(200);
-    expect(reply.data).toHaveProperty('link');
   });
 
   it('rejects non-POST requests with 405', async () => {
@@ -903,13 +906,12 @@ describe('checkTesterAuth', () => {
 
   beforeEach(() => {
     process.env['TESTER_UIDS'] = 'owner-uid, shared-tester-uid';
-    process.env['TESTER_EMAILS'] = 'approved@example.test, second@example.test';
   });
 
   describe('secret bindings', () => {
-    it('binds TESTER_EMAILS only to checkTesterAuth and generateMagicLink', () => {
-      expect(secretBindings(checkTesterAuth)).toEqual(['TESTER_EMAILS']);
-      expect(secretBindings(generateMagicLink)).toEqual(['TESTER_EMAILS']);
+    it('does not bind unnecessary secrets to tester functions while keeping FLIGHT_API_TOKEN on submitFlight', () => {
+      expect(secretBindings(checkTesterAuth)).toEqual([]);
+      expect(secretBindings(generateMagicLink)).toEqual([]);
       expect(secretBindings(checkInvitation)).toEqual([]);
       expect(secretBindings(submitFlight)).toEqual(['FLIGHT_API_TOKEN']);
     });
@@ -942,15 +944,6 @@ describe('checkTesterAuth', () => {
       });
     });
 
-    it('authorizes listed UIDs without the TESTER_EMAILS secret', async () => {
-      delete process.env['TESTER_EMAILS'];
-      givenToken({ uid: 'owner-uid', firebase: { sign_in_provider: 'password' } });
-      expect(await check('Bearer id-owner')).toEqual({
-        status: 200,
-        data: { authorized: true },
-      });
-    });
-
     it('supports existing UID-only token fixtures', async () => {
       givenToken({ uid: 'shared-tester-uid' });
       expect(await check('Bearer id-uid-only')).toEqual({
@@ -962,10 +955,10 @@ describe('checkTesterAuth', () => {
     it.each([
       ['password', { uid: 'owner-uid', firebase: { sign_in_provider: 'password' } }],
       [
-        'unapproved google email',
+        'external google email',
         {
           uid: 'owner-uid',
-          email: 'unlisted@example.test',
+          email: 'owner@gmail.com',
           email_verified: false,
           firebase: { sign_in_provider: 'google.com' },
         },
@@ -973,7 +966,6 @@ describe('checkTesterAuth', () => {
       ['custom provider', { uid: 'shared-tester-uid', firebase: { sign_in_provider: 'custom' } }],
       ['missing firebase claim', { uid: 'owner-uid' }],
     ])('remains provider-agnostic for listed UIDs (%s)', async (_, token) => {
-      delete process.env['TESTER_EMAILS'];
       givenToken(token);
       expect(await check('Bearer id-provider-test')).toEqual({
         status: 200,
@@ -982,69 +974,47 @@ describe('checkTesterAuth', () => {
     });
   });
 
-  describe('Google authorization', () => {
-    it('authorizes an approved Google email with email_verified: true', async () => {
-      givenToken({
-        uid: 'google-user-1',
-        email: 'approved@example.test',
-        email_verified: true,
-        firebase: { sign_in_provider: 'google.com' },
-      });
-      expect(await check('Bearer id-google')).toEqual({
-        status: 200,
-        data: { authorized: true },
-      });
-    });
+  describe('Google domain authorization', () => {
+    it.each(['employee@monsterrg.com', 'alice.smith@monsterrg.com', 'qa+demo@monsterrg.com'])(
+      'authorizes verified Google account %s at @monsterrg.com',
+      async (email) => {
+        givenToken({
+          uid: 'google-user-1',
+          email,
+          email_verified: true,
+          firebase: { sign_in_provider: 'google.com' },
+        });
+        expect(await check('Bearer id-google')).toEqual({
+          status: 200,
+          data: { authorized: true },
+        });
+      },
+    );
 
-    it('matches emails case-insensitively', async () => {
-      process.env['TESTER_EMAILS'] = 'Approved@Example.TEST';
-      givenToken({
-        uid: 'google-user-2',
-        email: 'APPROVED@EXAMPLE.test',
-        email_verified: true,
-        firebase: { sign_in_provider: 'google.com' },
-      });
-      expect(await check('Bearer id-google-case')).toEqual({
-        status: 200,
-        data: { authorized: true },
-      });
-    });
-
-    it('normalizes leading and trailing whitespace in both secret and token emails', async () => {
-      process.env['TESTER_EMAILS'] = '  approved@example.test  ,  second@example.test  ';
-      givenToken({
-        uid: 'google-user-3',
-        email: '  second@example.test \t ',
-        email_verified: true,
-        firebase: { sign_in_provider: 'google.com' },
-      });
-      expect(await check('Bearer id-google-ws')).toEqual({
-        status: 200,
-        data: { authorized: true },
-      });
-    });
-
-    it('denies an unapproved Google email', async () => {
-      givenToken({
-        uid: 'google-user-4',
-        email: 'unapproved@example.test',
-        email_verified: true,
-        firebase: { sign_in_provider: 'google.com' },
-      });
-      expect(await check('Bearer id-google-unapproved')).toEqual({
-        status: 403,
-        data: { error: 'not-a-tester' },
-      });
-    });
+    it.each(['Employee@MonsterRG.COM', 'ALICE@MONSTERRG.com', '  bob.jones@MonsterRG.com \t '])(
+      'normalizes mixed-case and surrounding whitespace for %j',
+      async (email) => {
+        givenToken({
+          uid: 'google-user-2',
+          email,
+          email_verified: true,
+          firebase: { sign_in_provider: 'google.com' },
+        });
+        expect(await check('Bearer id-google-norm')).toEqual({
+          status: 200,
+          data: { authorized: true },
+        });
+      },
+    );
 
     it.each([
       ['email_verified is false', { email_verified: false }],
       ['email_verified is missing', {}],
       ['email_verified is a truthy string', { email_verified: 'true' }],
-    ])('denies an unverified Google email when %s', async (_, extra) => {
+    ])('denies an unverified Google account when %s', async (_, extra) => {
       givenToken({
         uid: 'google-user-5',
-        email: 'approved@example.test',
+        email: 'employee@monsterrg.com',
         firebase: { sign_in_provider: 'google.com' },
         ...extra,
       });
@@ -1058,7 +1028,12 @@ describe('checkTesterAuth', () => {
       ['email is omitted', {}],
       ['email is empty', { email: '' }],
       ['email is whitespace only', { email: '   ' }],
-    ])('denies when %s', async (_, extra) => {
+      ['local part is missing', { email: '@monsterrg.com' }],
+      ['local part is whitespace only', { email: '   @monsterrg.com' }],
+      ['local part contains whitespace', { email: 'a b@monsterrg.com' }],
+      ['multiple @ symbols', { email: 'a@b@monsterrg.com' }],
+      ['domain only without @', { email: 'monsterrg.com' }],
+    ])('denies malformed or missing email when %s', async (_, extra) => {
       givenToken({
         uid: 'google-user-6',
         email_verified: true,
@@ -1077,7 +1052,7 @@ describe('checkTesterAuth', () => {
     ])('denies when %s', async (_, extra) => {
       givenToken({
         uid: 'google-user-7',
-        email: 'approved@example.test',
+        email: 'employee@monsterrg.com',
         email_verified: true,
         ...extra,
       });
@@ -1088,11 +1063,11 @@ describe('checkTesterAuth', () => {
     });
 
     it.each(['password', 'apple.com', 'microsoft.com', 'github.com', 'custom', 'GOOGLE.COM'])(
-      'denies non-Google provider %s even with an allowlisted verified email',
+      'denies non-Google provider %s even with a verified @monsterrg.com email',
       async (provider) => {
         givenToken({
           uid: 'non-google-user',
-          email: 'approved@example.test',
+          email: 'employee@monsterrg.com',
           email_verified: true,
           firebase: { sign_in_provider: provider },
         });
@@ -1104,113 +1079,45 @@ describe('checkTesterAuth', () => {
     );
 
     it.each([
-      'other@example.test',
-      'not-approved@example.test',
-      'approved@example.test.evil.test',
-      'approved+alias@example.test',
-      'approved@example.tes',
-      'pproved@example.test',
-    ])('denies similar or partially matching email %s', async (email) => {
+      'employee@gmail.com',
+      'employee@example.test',
+      'employee@notmonsterrg.com',
+      'employee@sub.monsterrg.com',
+      'employee@monsterrg.com.attacker.com',
+      'monsterrg.com@attacker.com',
+      'employee@monsterrg.co',
+    ])('denies external, lookalike, or subdomain email %s', async (email) => {
       givenToken({
-        uid: 'google-similar',
+        uid: 'google-external',
         email,
         email_verified: true,
         firebase: { sign_in_provider: 'google.com' },
       });
-      expect(await check('Bearer id-google-similar')).toEqual({
+      expect(await check('Bearer id-google-external')).toEqual({
         status: 403,
         data: { error: 'not-a-tester' },
       });
     });
 
-    it('cannot bypass the allowlist via request body, domain entry, or alternate identity claims', async () => {
-      process.env['TESTER_EMAILS'] = '@example.test, example.test, approved@example.test';
+    it('cannot bypass the domain check via request body or alternate identity claims', async () => {
       givenToken({
         uid: 'google-bypass',
-        email: 'someone@example.test',
+        email: 'someone@gmail.com',
         email_verified: true,
         firebase: {
           sign_in_provider: 'google.com',
-          identities: { email: ['approved@example.test'] },
+          identities: { email: ['employee@monsterrg.com'] },
         },
       });
       expect(
         await check('Bearer id-google-bypass', {
-          email: 'approved@example.test',
+          email: 'employee@monsterrg.com',
           uid: 'owner-uid',
         }),
       ).toEqual({
         status: 403,
         data: { error: 'not-a-tester' },
       });
-    });
-  });
-
-  describe('secret failure behavior', () => {
-    it.each(['', '   ', ' , , '])(
-      'denies Google authorization when TESTER_EMAILS is empty or whitespace (%j)',
-      async (value) => {
-        process.env['TESTER_EMAILS'] = value;
-        givenToken({
-          uid: 'google-empty-secret',
-          email: 'approved@example.test',
-          email_verified: true,
-          firebase: { sign_in_provider: 'google.com' },
-        });
-        expect(await check('Bearer id-google')).toEqual({
-          status: 403,
-          data: { error: 'not-a-tester' },
-        });
-      },
-    );
-
-    it('denies Google authorization when TESTER_EMAILS is missing', async () => {
-      delete process.env['TESTER_EMAILS'];
-      givenToken({
-        uid: 'google-missing-secret',
-        email: 'approved@example.test',
-        email_verified: true,
-        firebase: { sign_in_provider: 'google.com' },
-      });
-      expect(await check('Bearer id-google')).toEqual({
-        status: 403,
-        data: { error: 'not-a-tester' },
-      });
-    });
-
-    it('denies Google authorization when reading TESTER_EMAILS throws', async () => {
-      const testerEmailsParam = declaredParams.find((p) => p.name === 'TESTER_EMAILS');
-      expect(testerEmailsParam).toBeDefined();
-      vi.spyOn(testerEmailsParam!, 'value').mockImplementation(() => {
-        throw new Error('secret-manager-unavailable');
-      });
-      givenToken({
-        uid: 'google-secret-error',
-        email: 'approved@example.test',
-        email_verified: true,
-        firebase: { sign_in_provider: 'google.com' },
-      });
-      expect(await check('Bearer id-google')).toEqual({
-        status: 403,
-        data: { error: 'not-a-tester' },
-      });
-    });
-
-    it('does not break existing UID authorization when reading TESTER_EMAILS throws', async () => {
-      const testerEmailsParam = declaredParams.find((p) => p.name === 'TESTER_EMAILS');
-      expect(testerEmailsParam).toBeDefined();
-      const valueSpy = vi.spyOn(testerEmailsParam!, 'value').mockImplementation(() => {
-        throw new Error('secret-manager-unavailable');
-      });
-      givenToken({
-        uid: 'owner-uid',
-        firebase: { sign_in_provider: 'password' },
-      });
-      expect(await check('Bearer id-owner')).toEqual({
-        status: 200,
-        data: { authorized: true },
-      });
-      expect(valueSpy).not.toHaveBeenCalled();
     });
   });
 
@@ -1221,7 +1128,7 @@ describe('checkTesterAuth', () => {
 
       givenToken({
         uid: 'google-user-1',
-        email: 'approved@example.test',
+        email: 'employee@monsterrg.com',
         email_verified: true,
         firebase: { sign_in_provider: 'google.com' },
       });
@@ -1229,7 +1136,7 @@ describe('checkTesterAuth', () => {
 
       givenToken({
         uid: 'google-user-2',
-        email: 'unapproved@example.test',
+        email: 'unapproved@gmail.com',
         email_verified: true,
         firebase: { sign_in_provider: 'google.com' },
       });
@@ -1278,10 +1185,9 @@ describe('checkTesterAuth', () => {
       },
     );
 
-    it('does not disclose identity or allowlist details in unauthorized responses or logs', async () => {
-      process.env['TESTER_EMAILS'] = 'secret-allowlisted@example.test';
+    it('does not disclose identity details in unauthorized responses or logs', async () => {
       const secretToken = 'raw-id-token-value-123';
-      const deniedEmail = 'denied.person@example.test';
+      const deniedEmail = 'denied.person@gmail.com';
       const deniedUid = 'denied-user-uid-456';
 
       givenToken({
@@ -1322,7 +1228,6 @@ describe('checkTesterAuth', () => {
         deniedUid,
         'owner-uid',
         'owner@example.test',
-        'secret-allowlisted@example.test',
         'google.com',
         'password',
       ]) {

@@ -48,11 +48,8 @@ const MAX_INVITATIONS = 500;
 const RESERVATION_PAGE_SIZE = 5;
 /** Firebase Auth user IDs allowed to create magic links, e.g. `tester-1`. Empty: nobody. */
 const testerUids = defineString('TESTER_UIDS', { default: '' });
-/**
- * Comma-separated Google email addresses allowed to use tester endpoints. Stored in Secret Manager
- * and bound only to tester functions.
- */
-const testerEmails = defineSecret('TESTER_EMAILS');
+/** Google Workspace email domain allowed to use tester endpoints. */
+const ALLOWED_GOOGLE_DOMAIN = 'monsterrg.com';
 
 /** A random ID in fakeGuests()'s MR-40000000..MR-89999999 range, used as a cursor. */
 function randomReservationCursor(): string {
@@ -166,14 +163,11 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-function readAllowedTesterEmails(): Set<string> {
-  try {
-    const raw = testerEmails.value();
-    if (typeof raw !== 'string') return new Set();
-    return new Set(listSetting(raw).map(normalizeEmail));
-  } catch {
-    return new Set();
-  }
+function hasAllowedGoogleDomain(email: string): boolean {
+  const parts = normalizeEmail(email).split('@');
+  if (parts.length !== 2) return false;
+  const [localPart, domain] = parts;
+  return localPart.length > 0 && !/\s/.test(localPart) && domain === ALLOWED_GOOGLE_DOMAIN;
 }
 
 function isAuthorizedGoogleTester(decoded: DecodedIdToken | null | undefined): boolean {
@@ -181,16 +175,14 @@ function isAuthorizedGoogleTester(decoded: DecodedIdToken | null | undefined): b
   if (decoded.firebase?.sign_in_provider !== 'google.com') return false;
   if (decoded.email_verified !== true) return false;
   if (typeof decoded.email !== 'string') return false;
-  const email = normalizeEmail(decoded.email);
-  if (!email) return false;
-  return readAllowedTesterEmails().has(email);
+  return hasAllowedGoogleDomain(decoded.email);
 }
 
 /**
  * Verifies the Bearer Firebase ID token (with revocation checking) and authorizes the caller if:
- * - Rule A: their UID is in TESTER_UIDS (provider-agnostic, independent of TESTER_EMAILS), or
+ * - Rule A: their UID is in TESTER_UIDS (provider-agnostic), or
  * - Rule B: they signed in with Google (`google.com`), have `email_verified === true`, and their
- *   normalized email exactly matches an entry in TESTER_EMAILS.
+ *   normalized email domain is exactly `monsterrg.com`.
  * Otherwise denies by default.
  */
 async function authorizeTester(req: Request): Promise<TesterAuthResult> {
@@ -219,10 +211,10 @@ async function authorizeTester(req: Request): Promise<TesterAuthResult> {
 /**
  * POST checkTesterAuth
  * Read-only authorization check for the tester page. Needs a signed-in Firebase account (401
- * otherwise) authorized via TESTER_UIDS or a verified Google email in TESTER_EMAILS (403
+ * otherwise) authorized via TESTER_UIDS or a verified Google account at @monsterrg.com (403
  * otherwise). Never reads or modifies Firestore.
  */
-export const checkTesterAuth = onRequest({ secrets: [testerEmails] }, async (req, res) => {
+export const checkTesterAuth = onRequest(async (req, res) => {
   if (req.method !== 'POST') {
     res.status(405).end();
     return;
@@ -243,13 +235,13 @@ export const checkTesterAuth = onRequest({ secrets: [testerEmails] }, async (req
 /**
  * POST /api/magic-link
  * For the tester page. Needs a signed-in Firebase account (401 otherwise) authorized via
- * TESTER_UIDS or a verified Google email listed in TESTER_EMAILS (403 otherwise). Creates an
+ * TESTER_UIDS or a verified Google account at @monsterrg.com (403 otherwise). Creates an
  * invitation for a random guest whose flight is still blank, moves their check-in to a week from
  * now, and returns the link with the database record it is for, so a tester can see that it's tied
  * to one. The request body is ignored, so the browser chooses nothing, and other invitations are
  * never touched. At most MAX_INVITATIONS are created, used or not.
  */
-export const generateMagicLink = onRequest({ secrets: [testerEmails] }, async (req, res) => {
+export const generateMagicLink = onRequest(async (req, res) => {
   if (req.method !== 'POST') {
     res.status(405).end();
     return;
