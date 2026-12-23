@@ -437,26 +437,16 @@ export class TesterPage implements OnDestroy {
     if (this.destroyed || checkId !== this.authCheckId) return;
 
     if (response.status === 401) {
-      this.authCheckId += 1;
-      this.currentUser = null;
-      this.lastSignInMethod = null;
-      this.retryable.set(false);
-      this.email.set(null);
-      this.access.set('signed-out');
-      this.fail('Your sign-in is no longer valid. Please sign in again.');
-      try {
-        await signOut(await testerAuth());
-      } catch {
-        // Already returned to the signed-out state locally.
-      }
+      await this.signOutWithError('Your sign-in is no longer valid. Please sign in again.');
       return;
     }
 
     if (response.status === 403) {
-      const message = isGoogleUser(user, method)
-        ? 'This Google account is not authorized for tester access.'
-        : 'This account is not authorized for tester access.';
-      this.deny(message, false);
+      if (isGoogleUser(user, method)) {
+        await this.signOutWithError('This Google account is not authorized for tester access.');
+      } else {
+        this.deny('This account is not authorized for tester access.', false);
+      }
       return;
     }
 
@@ -542,6 +532,21 @@ export class TesterPage implements OnDestroy {
     this.email.set(null);
     this.access.set('signed-out');
     this.status.set({ step: 'idle' });
+    try {
+      await signOut(await testerAuth());
+    } catch {
+      // Already returned to the signed-out state locally.
+    }
+  }
+
+  private async signOutWithError(message: string) {
+    this.authCheckId += 1;
+    this.currentUser = null;
+    this.lastSignInMethod = null;
+    this.retryable.set(false);
+    this.email.set(null);
+    this.access.set('signed-out');
+    this.fail(message);
     try {
       await signOut(await testerAuth());
     } catch {

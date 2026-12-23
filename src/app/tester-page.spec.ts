@@ -288,7 +288,7 @@ describe('TesterPage', () => {
       );
       const deniedUser = makeUser({
         email: 'unauthorized@example.test',
-        providerData: [{ providerId: 'google.com' }],
+        providerData: [{ providerId: 'password' }],
       });
       firebase.onChange(deniedUser);
       await settle();
@@ -301,32 +301,54 @@ describe('TesterPage', () => {
       expect(page.querySelector('[role="alert"]')).toBeNull();
     });
 
-    it('denies access on HTTP 403 without exposing dashboard or sensitive identity details', async () => {
+    it('automatically signs out an unauthorized Google account on HTTP 403 and returns to the login screen', async () => {
       const deniedUser = makeUser({
         uid: 'denied-google-uid',
         email: 'unauthorized@example.test',
         providerData: [{ providerId: 'google.com' }],
         getIdToken: vi.fn().mockResolvedValue('secret-google-token'),
       });
-      firebase.signInWithPopup.mockImplementation(async () => {
-        firebase.onChange(deniedUser);
-        return { user: deniedUser };
+      const approvedUser = makeUser({
+        uid: 'approved-google-uid',
+        email: 'google-tester@example.test',
+        providerData: [{ providerId: 'google.com' }],
+        getIdToken: vi.fn().mockResolvedValue('approved-google-token'),
       });
-      server.mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: 'not-a-tester' }), { status: 403 }),
-      );
+      firebase.signInWithPopup
+        .mockImplementationOnce(async () => {
+          firebase.auth.currentUser = deniedUser;
+          firebase.onChange(deniedUser);
+          return { user: deniedUser };
+        })
+        .mockImplementationOnce(async () => {
+          firebase.auth.currentUser = approvedUser;
+          firebase.onChange(approvedUser);
+          return { user: approvedUser };
+        });
+      server
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: 'not-a-tester' }), { status: 403 }),
+        )
+        .mockResolvedValueOnce(okAuth());
 
       const { page, press } = await open(null);
       await press('button.google-signin');
 
+      expect(firebase.signOut).toHaveBeenCalledOnce();
       expect(page.querySelector('[role="alert"]')?.textContent).toBe(
         'This Google account is not authorized for tester access.',
       );
+      expect(page.querySelector('#password')).not.toBeNull();
+      expect(page.querySelector('button.google-signin')).not.toBeNull();
       expect(page.querySelector('.main')).toBeNull();
       expect(page.querySelector('.summary')).toBeNull();
       expect(page.textContent).not.toContain('secret-google-token');
       expect(page.textContent).not.toContain('denied-google-uid');
       expect(page.textContent).not.toContain('unauthorized@example.test');
+
+      // User can immediately retry with an authorized Google account.
+      await press('button.google-signin');
+      expect(page.querySelector('button.main')?.textContent?.trim()).toBe('Create magic link');
     });
 
     it('returns to the signed-out state on HTTP 401', async () => {
@@ -727,6 +749,7 @@ describe('TesterPage', () => {
       expect(page.querySelector('[role="alert"]')?.textContent).toBe(
         'This account is not authorized for tester access.',
       );
+      expect(firebase.signOut).not.toHaveBeenCalled();
       expect(page.querySelector('.main')).toBeNull();
       expect(page.querySelector('.summary')).toBeNull();
       expect(page.querySelector('.link-preview')).toBeNull();
