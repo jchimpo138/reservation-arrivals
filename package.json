@@ -6,7 +6,7 @@
     "start": "ng serve",
     "build": "ng build",
     "test": "ng test",
-    "postinstall": "cd functions && npm install",
+    "postinstall": "node -e \"process.env.CI || require('node:child_process').execSync('npm install', { cwd: 'functions', stdio: 'inherit' })\"",
     "predev": "node scripts/local-setup.mjs && npm run build && npm --prefix functions run build",
     "dev": "firebase emulators:exec --project demo-reservation-arrivals --ui \"npm --prefix functions run seed && npm start\""
   },

@@ -1,7 +1,7 @@
 // The real handlers, with Firestore replaced by an in-memory stand-in, sendToChallenge by a mock
 // and Firebase Auth's verifyIdToken by a mock, so nothing here can reach the challenge endpoint, a
 // database or Google.
-import { Timestamp } from 'firebase-admin/firestore';
+import { FieldPath, Timestamp } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -14,6 +14,7 @@ import {
 
 const fake = vi.hoisted(() => ({
   docs: new Map<string, object>(),
+  reads: 0,
   failUpdate: false,
   sendToChallenge: vi.fn(),
   wakeChallenge: vi.fn(),
@@ -28,7 +29,10 @@ vi.mock('firebase-admin/firestore', async (importOriginal) => ({
       const path = `${collection}/${id}`;
       return {
         id,
-        get: async () => ({ id, data: () => fake.docs.get(path) }),
+        get: async () => {
+          fake.reads += 1;
+          return { id, data: () => fake.docs.get(path) };
+        },
         update: (changes: object) => fake.docs.set(path, { ...fake.docs.get(path), ...changes }),
         create: async (data: object) => {
           if (fake.docs.has(path)) throw new Error('already exists');
@@ -36,17 +40,53 @@ vi.mock('firebase-admin/firestore', async (importOriginal) => ({
         },
       };
     };
-    const all = (collection: string, matches = (_: Record<string, unknown>) => true) => {
-      const docs = [...fake.docs]
-        .map(([path, data]) => ({ path, data: data as Record<string, unknown> }))
-        .filter(({ path, data }) => path.startsWith(`${collection}/`) && matches(data))
-        .map(({ path, data }) => ({
-          id: path.split('/')[1],
+    const isDocId = (field: unknown) =>
+      field instanceof FieldPath && field.isEqual(FieldPath.documentId());
+    type QuerySpec = {
+      collection: string;
+      filters: { field: unknown; op: string; value: unknown }[];
+      orderById: boolean;
+      afterId?: string;
+      limitCount?: number;
+    };
+    const queryOf = (spec: QuerySpec) => ({
+      where: (field: unknown, op: string, value: unknown) =>
+        queryOf({ ...spec, filters: [...spec.filters, { field, op, value }] }),
+      orderBy: (field: unknown) =>
+        queryOf({ ...spec, orderById: spec.orderById || isDocId(field) }),
+      startAfter: (cursor: { id: string } | string) =>
+        queryOf({ ...spec, afterId: typeof cursor === 'string' ? cursor : cursor.id }),
+      limit: (n: number) => queryOf({ ...spec, limitCount: n }),
+      select: () => queryOf(spec),
+      get: async () => {
+        let entries = [...fake.docs]
+          .filter(([path]) => path.startsWith(`${spec.collection}/`))
+          .map(([path, data]) => ({
+            id: path.split('/')[1],
+            data: data as Record<string, unknown>,
+          }));
+        for (const { field, op, value } of spec.filters) {
+          entries = entries.filter(({ id, data }) => {
+            const actual = isDocId(field) ? id : data[field as string];
+            if (op === '==') return actual === value;
+            if (op === '>=') return String(actual) >= String(value);
+            if (op === '<') return String(actual) < String(value);
+            if (op === 'in') return (value as unknown[]).includes(actual);
+            throw new Error(`Unsupported filter op: ${op}`);
+          });
+        }
+        if (spec.orderById) entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        if (spec.afterId !== undefined) entries = entries.filter(({ id }) => id > spec.afterId!);
+        if (spec.limitCount !== undefined) entries = entries.slice(0, spec.limitCount);
+        fake.reads += Math.max(1, entries.length);
+        const docs = entries.map(({ id, data }) => ({
+          id,
           data: () => data,
           get: (field: string) => data[field],
         }));
-      return { docs, size: docs.length };
-    };
+        return { docs, size: docs.length, empty: docs.length === 0 };
+      },
+    });
     let last: Promise<unknown> = Promise.resolve();
     return {
       // One at a time, as Firestore's locks make them behave for the same invitation.
@@ -73,11 +113,16 @@ vi.mock('firebase-admin/firestore', async (importOriginal) => ({
       },
       collection: (collection: string) => ({
         doc: (id: string) => doc(collection, id),
-        // Only what generateMagicLink uses: where(field, '==', value).select().get() and select(field).get()
-        where: (field: string, _equals: string, value: unknown) => ({
-          select: () => ({ get: async () => all(collection, (data) => data[field] === value) }),
+        count: () => ({
+          get: async () => {
+            const count = [...fake.docs.keys()].filter((p) => p.startsWith(`${collection}/`)).length;
+            fake.reads += 1;
+            return { data: () => ({ count }) };
+          },
         }),
-        select: () => ({ get: async () => all(collection) }),
+        where: (field: unknown, op: string, value: unknown) =>
+          queryOf({ collection, filters: [{ field, op, value }], orderById: false }),
+        select: () => queryOf({ collection, filters: [], orderById: false }),
       }),
     };
   },
@@ -161,6 +206,7 @@ const BAD_LINKS: [string, () => void, string][] = [
 
 beforeEach(() => {
   fake.docs.clear();
+  fake.reads = 0;
   fake.failUpdate = false;
   fake.sendToChallenge.mockReset();
   fake.wakeChallenge.mockReset();
@@ -618,8 +664,128 @@ describe('generateMagicLink', () => {
     givenInvitations(300, 'test-1');
     givenInvitations(199, 'test-2');
     expect((await generate(TESTER)).data).toHaveProperty('link');
+    fake.reads = 0;
     expect(await generate(TESTER)).toEqual({ status: 200, data: { state: 'unavailable' } });
     expect(invitations()).toHaveLength(500);
+    // Only the aggregation count ran; no reservations were read.
+    expect(fake.reads).toBe(1);
+  });
+
+  it('wraps around the cursor when all reservations are before it', async () => {
+    fake.docs.clear();
+    givenTestReservation('MR-41000000');
+    givenTestReservation('MR-42000000');
+    // Cursor near MR-89999999 is past every reservation, so scanRange('>=') is empty and wraps.
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
+    await generate(TESTER);
+    expect(invitations()[0][1].reservationId).toBe('MR-41000000');
+  });
+
+  it('prefers an uninvited reservation globally, even past the first page and across wrap-around', async () => {
+    fake.docs.clear();
+    // 1 reservation before the cursor (uninvited), 6 reservations at/after the cursor (all invited).
+    givenTestReservation('MR-41000000');
+    const after = [
+      'MR-65000001',
+      'MR-65000002',
+      'MR-65000003',
+      'MR-65000004',
+      'MR-65000005',
+      'MR-65000006',
+    ];
+    for (const id of after) {
+      givenTestReservation(id);
+      givenInvitations(1, id);
+    }
+    // Cursor is MR-65000000: page 1 has 5 invited, page 2 has 1 invited, wrap-around finds MR-41000000.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const reply = await generate(TESTER);
+    expect((reply.data as { record: { reservationId: string } }).record.reservationId).toBe(
+      'MR-41000000',
+    );
+  });
+
+  it('falls back to an already-invited open reservation only when every open one has a link', async () => {
+    fake.docs.clear();
+    givenTestReservation('MR-41000000');
+    givenTestReservation('MR-70000000');
+    givenInvitations(1, 'MR-41000000');
+    givenInvitations(1, 'MR-70000000');
+    // Cursor MR-65000000 starts at MR-70000000, scans wrap-around MR-41000000, then falls back to MR-70000000.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const reply = await generate(TESTER);
+    expect((reply.data as { record: { reservationId: string } }).record.reservationId).toBe(
+      'MR-70000000',
+    );
+  });
+
+  it('returns unavailable when there are no reservations at all', async () => {
+    fake.docs.clear();
+    expect(await generate(TESTER)).toEqual({ status: 200, data: { state: 'unavailable' } });
+    expect(invitations()).toHaveLength(0);
+  });
+
+  it('reads only a small bounded number of documents even with 500 reservations', async () => {
+    fake.docs.clear();
+    for (let i = 0; i < 500; i++) {
+      givenTestReservation(`MR-${40_000_000 + i * 100_000}`);
+    }
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    fake.reads = 0;
+    const reply = await generate(TESTER);
+    expect(reply.status).toBe(200);
+    expect(reply.data).toHaveProperty('link');
+    // 1 count + 5 reservation page + 1 empty invite check + 1 customer lookup = 8 reads (no readback).
+    expect(fake.reads).toBeLessThanOrEqual(10);
+  });
+
+  it('skips 495 completed reservations and reads only blank-flight candidates', async () => {
+    fake.docs.clear();
+    const blankIndexes = new Set([10, 120, 260, 380, 490]);
+    for (let i = 0; i < 500; i++) {
+      givenTestReservation(
+        `MR-${40_000_000 + i * 100_000}`,
+        blankIndexes.has(i) ? {} : { flightNumber: 'DL123' },
+      );
+    }
+    // Cursor MR-65000000 sits at i=250, so blank reservations at i=260,380,490 are >= cursor
+    // and i=10,120 are < cursor.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    fake.reads = 0;
+    const reply = await generate(TESTER);
+    expect(reply.status).toBe(200);
+    const { reservationId } = (reply.data as { record: { reservationId: string } }).record;
+    expect(reservationId).toBe('MR-66000000');
+    expect((fake.docs.get(`reservations/${reservationId}`) as Reservation).flightNumber).toBeNull();
+    // 1 count + 3 matching blank docs (>= cursor) + 1 empty invite check + 1 customer = 6 reads.
+    expect(fake.reads).toBeLessThanOrEqual(8);
+  });
+
+  it('falls back to an invited blank reservation when completed reservations are mixed throughout, without reading completed ones', async () => {
+    fake.docs.clear();
+    const blankIds = ['MR-42000000', 'MR-55000000', 'MR-68000000', 'MR-82000000'];
+    const blankSet = new Set(blankIds);
+    for (let i = 0; i < 200; i++) {
+      const id = `MR-${40_000_000 + i * 250_000}`;
+      if (blankSet.has(id)) continue;
+      givenTestReservation(id, { flightNumber: 'DL456' });
+    }
+    for (const id of blankIds) {
+      givenTestReservation(id);
+      givenInvitations(1, id);
+    }
+    // Cursor MR-65000000: >= cursor has MR-68000000, MR-82000000 (both invited);
+    // wraps to < cursor with MR-42000000, MR-55000000 (both invited); falls back to MR-68000000.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    fake.reads = 0;
+    const reply = await generate(TESTER);
+    expect(reply.status).toBe(200);
+    const { reservationId } = (reply.data as { record: { reservationId: string } }).record;
+    expect(reservationId).toBe('MR-68000000');
+    expect((fake.docs.get(`reservations/${reservationId}`) as Reservation).flightNumber).toBeNull();
+    // 1 count + (2 blank docs + 2 invite hits) + (2 blank docs + 2 invite hits) + 1 customer = 10 reads.
+    // Completed reservations (~200) were never fetched.
+    expect(fake.reads).toBeLessThanOrEqual(12);
   });
 
   it('never logs the link or its token', async () => {

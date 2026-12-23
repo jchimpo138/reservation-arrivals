@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { logger } from 'firebase-functions';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -53,16 +53,6 @@ describe('sendToChallenge', () => {
 
   // A throwaway local server standing in for the challenge endpoint. Each path gives one kind of
   // reply.
-  const replies: Record<string, (res: ServerResponse) => void> = {
-    '/ok': (res) => res.writeHead(200).end('true'),
-    '/false': (res) => res.writeHead(200).end('false'),
-    '/created': (res) => res.writeHead(201).end('true'),
-    '/422': (res) => res.writeHead(422).end('false'),
-    '/401': (res) => res.writeHead(401).end(),
-    '/500': (res) => res.writeHead(500).end(),
-    '/redirect': (res) => res.writeHead(302, { location: '/ok' }).end(),
-    '/drop': (res) => res.socket?.destroy(),
-  };
   let server: Server;
   let base: string;
 
@@ -72,7 +62,34 @@ describe('sendToChallenge', () => {
       req.on('data', (chunk) => (body += chunk));
       req.on('end', () => {
         requests.push({ method: req.method, url: req.url, headers: req.headers, body });
-        replies[req.url ?? '']?.(res);
+        switch (req.url) {
+          case '/ok':
+            res.writeHead(200).end('true');
+            break;
+          case '/false':
+            res.writeHead(200).end('false');
+            break;
+          case '/created':
+            res.writeHead(201).end('true');
+            break;
+          case '/422':
+            res.writeHead(422).end('false');
+            break;
+          case '/401':
+            res.writeHead(401).end();
+            break;
+          case '/500':
+            res.writeHead(500).end();
+            break;
+          case '/redirect':
+            res.writeHead(302, { location: '/ok' }).end();
+            break;
+          case '/drop':
+            res.socket?.destroy();
+            break;
+          default:
+            break;
+        }
       });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
