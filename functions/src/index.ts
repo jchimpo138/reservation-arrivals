@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import {
   FieldPath,
   getFirestore,
@@ -48,6 +48,8 @@ const MAX_INVITATIONS = 500;
 const RESERVATION_PAGE_SIZE = 5;
 /** Firebase Auth user IDs allowed to create magic links, e.g. `tester-1`. Empty: nobody. */
 const testerUids = defineString('TESTER_UIDS', { default: '' });
+/** Google Workspace email domain allowed to use tester endpoints. */
+const ALLOWED_GOOGLE_DOMAIN = 'monsterrg.com';
 
 /** A random ID in fakeGuests()'s MR-40000000..MR-89999999 range, used as a cursor. */
 function randomReservationCursor(): string {
@@ -155,39 +157,102 @@ export const checkInvitation = onRequest(async (req, res) => {
   res.json({ state, name, checkinDate: reservation.checkinDate });
 });
 
-/** The user ID from a valid `Authorization: Bearer <Firebase ID token>` header, or null. */
-async function signedInUid(req: Request): Promise<string | null> {
-  const idToken = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
-  if (!idToken) return null;
-  try {
-    // true: a disabled account, or one whose sign-ins were revoked, is refused at once.
-    return (await getAuth().verifyIdToken(idToken, true)).uid;
-  } catch {
-    return null;
-  }
+type TesterAuthResult = 'authorized' | 'unauthenticated' | 'forbidden';
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function hasAllowedGoogleDomain(email: string): boolean {
+  const parts = normalizeEmail(email).split('@');
+  if (parts.length !== 2) return false;
+  const [localPart, domain] = parts;
+  return localPart.length > 0 && !/\s/.test(localPart) && domain === ALLOWED_GOOGLE_DOMAIN;
+}
+
+function isAuthorizedGoogleTester(decoded: DecodedIdToken | null | undefined): boolean {
+  if (!decoded) return false;
+  if (decoded.firebase?.sign_in_provider !== 'google.com') return false;
+  if (decoded.email_verified !== true) return false;
+  if (typeof decoded.email !== 'string') return false;
+  return hasAllowedGoogleDomain(decoded.email);
 }
 
 /**
+ * Verifies the Bearer Firebase ID token (with revocation checking) and authorizes the caller if:
+ * - Rule A: their UID is in TESTER_UIDS (provider-agnostic), or
+ * - Rule B: they signed in with Google (`google.com`), have `email_verified === true`, and their
+ *   normalized email domain is exactly `monsterrg.com`.
+ * Otherwise denies by default.
+ */
+async function authorizeTester(req: Request): Promise<TesterAuthResult> {
+  const idToken = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+  if (!idToken) return 'unauthenticated';
+
+  let decoded: DecodedIdToken;
+  try {
+    // true: a disabled account, or one whose sign-ins were revoked, is refused at once.
+    decoded = await getAuth().verifyIdToken(idToken, true);
+  } catch {
+    return 'unauthenticated';
+  }
+
+  if (typeof decoded?.uid === 'string' && listSetting(testerUids.value()).includes(decoded.uid)) {
+    return 'authorized';
+  }
+
+  if (isAuthorizedGoogleTester(decoded)) {
+    return 'authorized';
+  }
+
+  return 'forbidden';
+}
+
+/**
+ * POST checkTesterAuth
+ * Read-only authorization check for the tester page. Needs a signed-in Firebase account (401
+ * otherwise) authorized via TESTER_UIDS or a verified Google account at @monsterrg.com (403
+ * otherwise). Never reads or modifies Firestore.
+ */
+export const checkTesterAuth = onRequest(async (req, res) => {
+  if (req.method !== 'POST') {
+    res.status(405).end();
+    return;
+  }
+  const auth = await authorizeTester(req);
+  if (auth === 'unauthenticated') {
+    res.status(401).json({ error: 'sign-in-required' });
+    return;
+  }
+  if (auth !== 'authorized') {
+    logger.warn('Tester auth refused: account is not a tester');
+    res.status(403).json({ error: 'not-a-tester' });
+    return;
+  }
+  res.json({ authorized: true });
+});
+
+/**
  * POST /api/magic-link
- * For the tester page. Needs a signed-in Firebase account (401 otherwise) whose user ID is listed
- * in TESTER_UIDS (403 otherwise). Creates an invitation for a random guest whose flight is still
- * blank, moves their check-in to a week from now, and returns the link with the database record it is
- * for, so a tester can see that it's tied to one. The request body is
- * ignored, so the browser chooses nothing, and other invitations are never touched. At most
- * MAX_INVITATIONS are created, used or not.
+ * For the tester page. Needs a signed-in Firebase account (401 otherwise) authorized via
+ * TESTER_UIDS or a verified Google account at @monsterrg.com (403 otherwise). Creates an
+ * invitation for a random guest whose flight is still blank, moves their check-in to a week from
+ * now, and returns the link with the database record it is for, so a tester can see that it's tied
+ * to one. The request body is ignored, so the browser chooses nothing, and other invitations are
+ * never touched. At most MAX_INVITATIONS are created, used or not.
  */
 export const generateMagicLink = onRequest(async (req, res) => {
   if (req.method !== 'POST') {
     res.status(405).end();
     return;
   }
-  const uid = await signedInUid(req);
-  if (!uid) {
+  const auth = await authorizeTester(req);
+  if (auth === 'unauthenticated') {
     res.status(401).json({ error: 'sign-in-required' });
     return;
   }
-  if (!listSetting(testerUids.value()).includes(uid)) {
-    logger.warn('Magic link refused: account is not a tester', { uid });
+  if (auth !== 'authorized') {
+    logger.warn('Magic link refused: account is not a tester');
     res.status(403).json({ error: 'not-a-tester' });
     return;
   }
@@ -213,11 +278,10 @@ export const generateMagicLink = onRequest(async (req, res) => {
   // for that, so check-in moves to a week from now.
   batch.update(db.collection('reservations').doc(reservationId), { checkinDate });
   await batch.commit();
-  logger.info('Magic link created', { reservationId, uid });
+  logger.info('Magic link created', { reservationId });
 
   const customer = (await db.collection('customers').doc(reservation.customerId).get()).data() as
-    | Customer
-    | undefined;
+    Customer | undefined;
   res.json({
     link: `${appUrl.value()}/flight#${next.token}`,
     record: {
