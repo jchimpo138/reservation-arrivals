@@ -44,8 +44,9 @@ Styled after `mrgvacationpackages.com`: its green, Oswald and Lato.
 
 ## Try it
 
-1. Open the [tester page](https://mrg-flight-info.web.app/tester) and sign in. The sign-in is in the
-   email I sent with this repo.
+1. Open the [tester page](https://mrg-flight-info.web.app/tester) and sign in with your
+   `@monsterrg.com` Google account, or use the reviewer credentials in the email I sent with this
+   repo.
 2. Press **Create magic link** and open the link. This stands in for the email a guest would get.
 3. Fill in the flight form, check the details and send them.
 
@@ -122,11 +123,12 @@ both cases the form keeps what the guest typed.
   has 32 random bytes, holds no reservation ID or email address, and is stored only as its SHA-256
   hash.
 - **Strict HTTP headers and POST-only endpoints.** `firebase.json` sets a Content Security Policy
-  (no inline scripts, `frame-ancestors 'none'`, restricted `connect-src`), `X-Frame-Options: DENY`,
-  `X-Content-Type-Options: nosniff`, `Referrer-Policy` and `Permissions-Policy`. All three functions
+  (no inline scripts, `frame-ancestors 'none'`, restricted `connect-src`, plus `apis.google.com` and
+  `mrg-flight-info.firebaseapp.com` for Google popup sign-in), `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy` and `Permissions-Policy`. All four functions
   accept only `POST`. `checkInvitation` and `submitFlight` read the link token only from a JSON
-  body, so a plain HTML form post can't use a link. `generateMagicLink` ignores the body and needs a
-  Firebase ID token in the `Authorization` header.
+  body, so a plain HTML form post can't use a link. `checkTesterAuth` and `generateMagicLink` ignore
+  the body and require a Firebase ID token in the `Authorization` header.
 - **The server repeats every check.** The form and the server share the same validation rules.
 - **Crash-safe double-submit protection and atomic saves.** `submitFlight` claims the link inside a
   Firestore transaction with a 60-second expiry lock (`sendingUntil`), so concurrent copies get
@@ -135,13 +137,17 @@ both cases the form keeps what the guest typed.
 - **Sends to the API are capped.** Each link gets up to 20 tries at sending (details that fail the
   checks don't count), and at most 500 links can exist, so this app sends the challenge endpoint
   at most 10,000 flights.
-- **Only approved testers can create links.** `generateMagicLink` verifies the Firebase ID token
-  with revocation checks (`verifyIdToken(token, true)`) and checks `TESTER_UIDS` server-side.
+- **Only approved testers can create links.** Both `checkTesterAuth` (`/api/tester-auth`) and
+  `generateMagicLink` (`/api/magic-link`) verify the Firebase ID token server-side with revocation
+  checks (`verifyIdToken(token, true)`) and authorize either a UID in `TESTER_UIDS` or a verified
+  Google account (`sign_in_provider === 'google.com'`, `email_verified === true`) on the exact
+  `@monsterrg.com` domain. Unauthorized accounts receive `403`, and the tester page immediately signs
+  out unauthorized Google accounts and prompts account selection on retry (`prompt: 'select_account'`).
 - **Browsers can't touch the database.** Firestore's rules refuse everyone except the server.
-- **No tokens or guest details in server logs.** Logs record the reservation ID, the outcome or
-  link state, the names of invalid fields, the challenge endpoint's status and response time, and
-  the tester's user ID when a link is created. They never record link tokens or their hashes, the
-  API token, guest names or the details entered.
+- **No tokens or identity details in server logs.** Logs record the reservation ID, the outcome or
+  link state, the names of invalid fields, and the challenge endpoint's status and response time.
+  They never record link tokens or their hashes, the API token, tester user IDs or email addresses,
+  guest names, or the flight details entered.
 - **Slow starts are shortened.** The API can take over 10 seconds to wake after a quiet spell, so
   opening a link wakes it (at most once every 5 minutes per instance) while the guest fills in the
   form.

@@ -38,8 +38,10 @@ Install the dependencies first: `npm install`, which also installs `functions/`.
    pass `--project <project-id>` instead, so the local default stays the demo project.
 2. Create the Firestore database in `us-central1` (it can't be changed later), in production mode.
 3. Register a web app, so Hosting serves its settings at `/__/firebase/init.json`.
-4. In Authentication, turn on Email/Password, turn off sign-up, and add the tester user with a
-   strong password. Share the sign-in privately; it never goes in this repository.
+4. In Authentication, turn on Email/Password (turn off sign-up and add the tester user with a
+   strong password; share the sign-in privately, never in this repository) and turn on the Google
+   sign-in provider (set a support email and confirm your Hosting domains under **Settings →
+   Authorized domains**) so verified `@monsterrg.com` Google accounts can sign in.
 5. Create `functions/.env.<project-id>` (no secrets):
 
    ```
@@ -83,11 +85,12 @@ Locally, `seed` already loads them.
 
 ## Functions and data
 
-| Function            | Path              | What it does                                                     |
-| ------------------- | ----------------- | ---------------------------------------------------------------- |
-| `checkInvitation`   | `/api/invitation` | Says what a link can do, and the guest's name and check-in day   |
-| `generateMagicLink` | `/api/magic-link` | Creates a link for a signed-in tester, with check-in a week away |
-| `submitFlight`      | `/api/flight`     | Checks flight details and sends them to the challenge endpoint   |
+| Function            | Path               | What it does                                                                 |
+| ------------------- | ------------------ | ---------------------------------------------------------------------------- |
+| `checkInvitation`   | `/api/invitation`  | Says what a link can do, and the guest's name and check-in day               |
+| `checkTesterAuth`   | `/api/tester-auth` | Verifies whether a signed-in tester is authorized without touching Firestore |
+| `generateMagicLink` | `/api/magic-link`  | Creates a link for an authorized tester, with check-in a week away           |
+| `submitFlight`      | `/api/flight`      | Checks flight details and sends them to the challenge endpoint               |
 
 The demo user database, in Firestore, stands in for Monster Reservations' CRM. It has three
 collections:

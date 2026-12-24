@@ -329,6 +329,174 @@ dialog {
   }
 }
 
+// Structured demo reservation card on the tester page.
+.record-card.summary {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+
+  .guest-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.6rem 1rem;
+    padding: 0.95rem 1.05rem;
+  }
+
+  .guest-identity {
+    min-width: 0;
+  }
+
+  .guest-name {
+    color: var(--strong);
+    font-weight: 700;
+  }
+
+  .guest-email {
+    color: var(--muted);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+
+  .checkin-badge {
+    display: inline-flex;
+    flex-direction: column;
+    padding: 0.35rem 0.7rem;
+    border-radius: 0.65rem;
+    background: var(--green-tint);
+    flex: none;
+
+    @media (min-width: 30rem) {
+      align-items: flex-end;
+    }
+  }
+
+  .badge-label,
+  .pending-title {
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .badge-label {
+    color: var(--green-dark);
+    font-size: 0.65rem;
+  }
+
+  .badge-date {
+    color: var(--strong);
+    font-size: 0.8125rem;
+    font-weight: 700;
+  }
+
+  .id-strip {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin: 0;
+    border-top: 1px solid #e5eae4;
+    background: #fcfdfc;
+
+    > div {
+      padding: 0.6rem 1.05rem;
+
+      &:last-child {
+        border-left: 1px solid #e5eae4;
+      }
+    }
+
+    dt {
+      color: var(--muted);
+      font-size: 0.72rem;
+    }
+
+    dd {
+      margin-top: 0.1rem;
+      color: var(--strong);
+      font-family: ui-monospace, monospace;
+      font-size: 0.8125rem;
+      font-weight: 700;
+    }
+  }
+
+  .flight-pending {
+    padding: 0.85rem 1.05rem;
+    border-top: 1px solid #e0e6df;
+    background: #f6f8f5;
+  }
+
+  .pending-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    margin-bottom: 0.65rem;
+  }
+
+  .pending-title,
+  .pending-tag {
+    color: var(--muted);
+    font-size: 0.7rem;
+  }
+
+  .pending-tag {
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    background: #e9ede8;
+    font-weight: 700;
+  }
+
+  .pending-grid {
+    display: grid;
+    gap: 0.45rem 1.15rem;
+    margin: 0;
+    font-size: 0.8125rem;
+
+    @media (min-width: 30rem) {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    > div {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .full-row {
+      padding-top: 0.5rem;
+      margin-top: 0.1rem;
+      border-top: 1px solid #e2e8e0;
+
+      @media (min-width: 30rem) {
+        grid-column: 1 / -1;
+      }
+    }
+
+    dt {
+      color: var(--ink);
+      font-weight: 400;
+    }
+
+    .field-meta {
+      color: var(--muted);
+      font-size: 0.75rem;
+    }
+
+    .null-chip {
+      padding: 0.1rem 0.45rem;
+      border: 1px solid #dde3dc;
+      border-radius: 0.375rem;
+      background: #fff;
+      color: var(--muted);
+      font-family: ui-monospace, monospace;
+      font-size: 0.72rem;
+      flex: none;
+    }
+  }
+}
+
 .after-summary {
   margin: 1rem 0 0;
 }
