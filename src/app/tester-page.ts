@@ -445,7 +445,9 @@ export class TesterPage implements OnDestroy {
 
     if (response.status === 403) {
       if (isGoogleUser(user, method)) {
-        await this.signOutWithError('This Google account is not authorized for tester access.');
+        await this.signOutWithError(
+          'For security, only @monsterrg.com email addresses are allowed access via Google sign-in.',
+        );
       } else {
         this.deny('This account is not authorized for tester access.', false);
       }

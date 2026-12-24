@@ -358,7 +358,7 @@ describe('TesterPage', () => {
 
       expect(firebase.signOut).toHaveBeenCalledOnce();
       expect(page.querySelector('[role="alert"]')?.textContent).toBe(
-        'This Google account is not authorized for tester access.',
+        'For security, only @monsterrg.com email addresses are allowed access via Google sign-in.',
       );
       expect(page.querySelector('#password')).not.toBeNull();
       expect(page.querySelector('button.google-signin')).not.toBeNull();
@@ -539,7 +539,7 @@ describe('TesterPage', () => {
       expect(page.textContent).not.toContain('Private Guest');
       expect(page.textContent).not.toContain('https://example.test/flight#secret');
       expect(page.querySelector('[role="alert"]')?.textContent).toBe(
-        'This Google account is not authorized for tester access.',
+        'For security, only @monsterrg.com email addresses are allowed access via Google sign-in.',
       );
     });
 
@@ -655,7 +655,7 @@ describe('TesterPage', () => {
       await settle();
       await fixture.whenStable();
       expect(page.querySelector('[role="alert"]')?.textContent).toBe(
-        'This Google account is not authorized for tester access.',
+        'For security, only @monsterrg.com email addresses are allowed access via Google sign-in.',
       );
       expect(page.querySelector('.main')).toBeNull();
 
@@ -666,7 +666,7 @@ describe('TesterPage', () => {
       expect(page.querySelector('.main')).toBeNull();
       expect(page.textContent).not.toContain('Create a magic link');
       expect(page.querySelector('[role="alert"]')?.textContent).toBe(
-        'This Google account is not authorized for tester access.',
+        'For security, only @monsterrg.com email addresses are allowed access via Google sign-in.',
       );
     });
 
