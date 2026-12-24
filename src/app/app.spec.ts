@@ -13,10 +13,12 @@ describe('App', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('should render the site heading', async () => {
+  it('should render the site heading as a home link', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('Reservation Arrivals');
+    const link = compiled.querySelector<HTMLAnchorElement>('h1 a');
+    expect(link?.getAttribute('href')).toBe('/');
+    expect(link?.textContent).toContain('Reservation Arrivals');
   });
 });

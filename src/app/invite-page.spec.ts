@@ -95,14 +95,18 @@ describe('InvitePage', () => {
     ['used', 'already been used'],
     ['expired', 'expired'],
     ['closed', "can't be added"],
-  ])('explains a link that is %s, and shows no form', async (state, heading) => {
-    reply({ state });
-    await open('/flight#the-token');
-    expect(document.activeElement?.tagName).toBe('H2');
-    expect(document.activeElement?.textContent).toContain(heading);
-    expect(host.querySelector('form')).toBeNull();
-    expect(server, 'nothing to wake up').toHaveBeenCalledOnce();
-  });
+  ])(
+    'explains a link that is %s, shows no form, and clears the saved token',
+    async (state, heading) => {
+      reply({ state });
+      await open('/flight#the-token');
+      expect(document.activeElement?.tagName).toBe('H2');
+      expect(document.activeElement?.textContent).toContain(heading);
+      expect(host.querySelector('form')).toBeNull();
+      expect(server, 'nothing to wake up').toHaveBeenCalledOnce();
+      expect(sessionStorage.getItem('invitation-token')).toBeNull();
+    },
+  );
 
   it.each(['invalid', 'used', 'expired', 'closed'])(
     'gives a number to call for a link that is %s',
@@ -148,6 +152,14 @@ describe('InvitePage', () => {
       'Flight details received',
     ]);
     expect(host.querySelector('.summary')!.textContent).toContain('Jordan Rivera');
+    expect(sessionStorage.getItem('invitation-token')).toBeNull();
+
+    // Reloading after submission returns cleanly to the landing page instead of a used-link loop.
+    host.remove();
+    server.mockClear();
+    await open('/flight');
+    expect(host.textContent).toContain('Open your personal link');
+    expect(server).not.toHaveBeenCalled();
   });
 
   it('can try again when the check fails', async () => {

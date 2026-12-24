@@ -56,13 +56,23 @@ textarea {
   color: #fff;
 
   h1 {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.6rem;
     margin: 0;
     font:
       500 1.125rem/1.2 Oswald,
       sans-serif;
+
+    a {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.6rem;
+      color: inherit;
+      text-decoration: none;
+      border-radius: 0.25rem;
+
+      &:focus-visible {
+        outline-color: #fff;
+      }
+    }
   }
 
   // The same picture as the browser tab, lifted off the green header.

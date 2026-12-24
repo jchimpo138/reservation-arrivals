@@ -11,6 +11,14 @@ type View = 'no-link' | 'checking' | 'failed' | 'ok' | LinkState;
 
 const SAVED_TOKEN = 'invitation-token';
 
+function clearSavedToken(): void {
+  try {
+    sessionStorage.removeItem(SAVED_TOKEN);
+  } catch {
+    // Storage unavailable or blocked; nothing to clear.
+  }
+}
+
 /**
  * Takes the token after the # out of the address bar (browser history keeps it) and saves it for
  * this tab, so the page can be reloaded. Without one in the address, uses the saved one.
@@ -61,7 +69,7 @@ function takeToken(): string {
           [name]="name()"
           [checkinDate]="checkinDate()"
           (linkRejected)="show($event)"
-          (sent)="sent.set(true)"
+          (sent)="onSent()"
         />
       }
       @case ('used') {
@@ -140,8 +148,17 @@ export class InvitePage {
     }
   }
 
+  /** Marks the submission complete and clears the saved token so reloads return home. */
+  protected onSent() {
+    clearSavedToken();
+    this.sent.set(true);
+  }
+
   /** Changes what the page shows, and moves focus to its heading. */
   protected show(view: View) {
+    if (view === 'used' || view === 'expired' || view === 'closed' || view === 'invalid') {
+      clearSavedToken();
+    }
     this.view.set(view);
     focusOn('app-invite-page > h2', this.injector);
   }
