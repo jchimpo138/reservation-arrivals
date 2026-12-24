@@ -383,9 +383,11 @@ export class TesterPage implements OnDestroy {
     this.passwordShown.set(false);
     this.lastSignInMethod = 'google';
     try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
       const credential = await signInWithPopup(
         await testerAuth(),
-        new GoogleAuthProvider(),
+        provider,
         browserPopupRedirectResolver,
       );
       if (credential?.user && this.currentUser !== credential.user) {

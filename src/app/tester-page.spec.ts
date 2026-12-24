@@ -9,7 +9,13 @@ interface FakeUser {
 }
 
 const firebase = vi.hoisted(() => {
-  class MockGoogleAuthProvider {}
+  class MockGoogleAuthProvider {
+    customParameters?: Record<string, string>;
+    setCustomParameters = vi.fn((params: Record<string, string>) => {
+      this.customParameters = params;
+      return this;
+    });
+  }
   const browserPopupRedirectResolver = { type: 'popup' };
   const browserLocalPersistence = { type: 'LOCAL' };
   const indexedDBLocalPersistence = { type: 'INDEXEDDB' };
@@ -233,6 +239,22 @@ describe('TesterPage', () => {
       expect(JSON.stringify(server.mock.calls[0])).not.toContain('employee@example.test');
       expect(JSON.stringify(server.mock.calls[0])).not.toContain('google-uid-123');
       expect(page.querySelector('button.main')?.textContent?.trim()).toBe('Create magic link');
+    });
+
+    it('configures GoogleAuthProvider with prompt: select_account for account switching', async () => {
+      firebase.signInWithPopup.mockRejectedValueOnce({ code: 'auth/popup-closed-by-user' });
+
+      const { press } = await open(null);
+      await press('button.google-signin');
+
+      expect(firebase.signInWithPopup).toHaveBeenCalledOnce();
+      const [, provider, resolver] = firebase.signInWithPopup.mock.calls[0];
+      expect(provider).toBeInstanceOf(firebase.GoogleAuthProvider);
+      expect(provider.setCustomParameters).toHaveBeenCalledExactlyOnceWith({
+        prompt: 'select_account',
+      });
+      expect(provider.customParameters).toEqual({ prompt: 'select_account' });
+      expect(resolver).toBe(firebase.browserPopupRedirectResolver);
     });
 
     it('keeps existing email/password login functional for authorized UID accounts', async () => {
