@@ -47,9 +47,12 @@ export interface Invitation {
 
 /** How long before check-in the guest is emailed their link. */
 const EMAILED_DAYS_BEFORE = 7;
-/** One day more, so the link still works through the whole check-in day. */
-const VALID_DAYS = EMAILED_DAYS_BEFORE + 1;
 const DAY_MS = 86_400_000;
+/**
+ * One day more, so the link still works through the whole check-in day, and an hour, because that
+ * day is longer when the clocks go back.
+ */
+const VALID_MS = (EMAILED_DAYS_BEFORE + 1) * DAY_MS + 3_600_000;
 /**
  * The most times one link can send details to the challenge endpoint, so it can't be used to flood
  * it.
@@ -77,7 +80,7 @@ export function newInvitation(reservationId: string, now = Date.now()) {
   const invitation: Invitation = {
     reservationId,
     status: 'active',
-    expiresAt: Timestamp.fromMillis(now + VALID_DAYS * DAY_MS),
+    expiresAt: Timestamp.fromMillis(now + VALID_MS),
   };
   return { token, id: hashToken(token), invitation };
 }
@@ -142,18 +145,4 @@ export function listSetting(setting: string): string[] {
     .split(',')
     .map((id) => id.trim())
     .filter(Boolean);
-}
-
-/**
- * A random one of these reservations, or null if there are none. One that already has a link is
- * picked only when they all do, so testers don't share a guest.
- */
-export function pickReservation(
-  ids: string[],
-  invited: Set<string>,
-  random = Math.random,
-): string | null {
-  const uninvited = ids.filter((id) => !invited.has(id));
-  const choices = uninvited.length ? uninvited : ids;
-  return choices[Math.floor(random() * choices.length)] ?? null;
 }
