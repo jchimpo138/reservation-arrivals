@@ -45,6 +45,7 @@ describe('InvitePage', () => {
     expect(document.activeElement?.textContent).toContain('Welcome, Jordan Rivera');
     expect(host.textContent).toContain('You check in on Sat, Dec 26, 2026.');
     expect(host.querySelector('form')).not.toBeNull();
+    expect(host.querySelector('a[href="/tester"]')).toBeNull();
     // Wakes the server up, with no flight details.
     expect(server).toHaveBeenCalledTimes(2);
     expect(server.mock.calls[1][0]).toBe('/api/flight');
@@ -101,6 +102,7 @@ describe('InvitePage', () => {
     expect(document.activeElement?.tagName).toBe('H2');
     expect(document.activeElement?.textContent).toContain(heading);
     expect(host.querySelector('form')).toBeNull();
+    expect(host.querySelector('a[href="/tester"]'), 'a tester can go back').not.toBeNull();
     expect(server, 'nothing to wake up').toHaveBeenCalledOnce();
   });
 
@@ -148,6 +150,7 @@ describe('InvitePage', () => {
       'Flight details received',
     ]);
     expect(host.querySelector('.summary')!.textContent).toContain('Jordan Rivera');
+    expect(host.querySelector('a[href="/tester"]'), 'a tester can go back').not.toBeNull();
   });
 
   it('can try again when the check fails', async () => {

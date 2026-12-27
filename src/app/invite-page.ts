@@ -89,9 +89,11 @@ function takeToken(): string {
         </p>
       }
     }
-    <!-- Only without a working link. Anyone else already has one. -->
-    @if (view() === 'no-link' || view() === 'invalid') {
-      <p class="fine-print">Reviewing this demo? <a href="/tester">Sign in to create a link.</a></p>
+    <!-- Wherever a link ends, so a tester can always go back and create another. -->
+    @if (sent() || !['ok', 'checking', 'failed'].includes(view())) {
+      <p class="fine-print for-testers">
+        Reviewing this demo? <a href="/tester">Sign in to create a link.</a>
+      </p>
     }
   `,
 })

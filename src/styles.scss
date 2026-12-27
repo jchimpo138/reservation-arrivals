@@ -339,6 +339,11 @@ dialog {
   font-size: 0.875rem;
 }
 
+// Follows a button on the confirmation page.
+.for-testers {
+  margin-top: 1rem;
+}
+
 // Confirmation heading, centered under the checkmark icon.
 .confirm-header {
   text-align: center;
@@ -387,6 +392,7 @@ dialog {
 // On paper, only the confirmation itself.
 @media print {
   .site-header,
+  .for-testers,
   button,
   app-confetti {
     display: none;
