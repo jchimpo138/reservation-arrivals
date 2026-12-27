@@ -89,11 +89,12 @@ vi.mock('firebase-admin/firestore', async (importOriginal) => ({
     });
     let last: Promise<unknown> = Promise.resolve();
     return {
-      // One at a time, as Firestore's locks make them behave for the same invitation.
+      // One at a time, as Firestore's locks make them behave for the same records.
       runTransaction: (work: (transaction: object) => Promise<unknown>) =>
         (last = last.then(() =>
           work({
-            get: (ref: ReturnType<typeof doc>) => ref.get(),
+            get: (ref: { get: () => Promise<unknown> }) => ref.get(), // A record, query or count.
+            create: (ref: ReturnType<typeof doc>, data: object) => void ref.create(data),
             update: (ref: ReturnType<typeof doc>, changes: object) => ref.update(changes),
           }),
         )),
@@ -101,8 +102,6 @@ vi.mock('firebase-admin/firestore', async (importOriginal) => ({
       batch: () => {
         const changes: (() => void)[] = [];
         return {
-          create: (ref: ReturnType<typeof doc>, data: object) =>
-            changes.push(() => void ref.create(data)),
           update: (ref: ReturnType<typeof doc>, change: object) =>
             changes.push(() => ref.update(change)),
           commit: async () => {
@@ -142,6 +141,9 @@ import { checkInvitation, checkTesterAuth, generateMagicLink, submitFlight } fro
 process.env['FLIGHT_API_TOKEN'] = 'test-api-token';
 process.env['CANDIDATE_NAME'] = 'Test Candidate';
 process.env['APP_URL'] = 'http://localhost:4300';
+
+/** A Firebase Auth error, such as auth/id-token-revoked. */
+const authError = (code: string, message = code) => Object.assign(new Error(message), { code });
 
 const DAY_MS = 86_400_000;
 const inDays = (days: number) => new Date(Date.now() + days * DAY_MS).toISOString().slice(0, 10);
@@ -556,7 +558,8 @@ describe('generateMagicLink', () => {
   beforeEach(() => {
     process.env['TESTER_UIDS'] = 'tester-1';
     fake.verifyIdToken.mockImplementation(async (idToken: string) => {
-      if (!ACCOUNTS[idToken]) throw new Error('auth/argument-error');
+      if (!ACCOUNTS[idToken])
+        throw authError('auth/argument-error', 'Firebase ID token has invalid signature.');
       return { uid: ACCOUNTS[idToken] };
     });
     givenTestReservation('test-1');
@@ -594,6 +597,7 @@ describe('generateMagicLink', () => {
   });
 
   it('gives every request its own link and changes no other', async () => {
+    givenTestReservation('test-3');
     givenInvitations(1, 'test-1');
     const before = invitations()[0];
     const first = await generate(TESTER);
@@ -653,17 +657,30 @@ describe('generateMagicLink', () => {
     });
   });
 
-  it('picks a guest with a blank flight, and one without a link while there are any', async () => {
+  it('picks only reservations with a blank flight and no link, until there are none', async () => {
     givenTestReservation('test-3', { flightNumber: 'DL1' });
     vi.spyOn(Math, 'random').mockReturnValue(0);
     await generate(TESTER);
     await generate(TESTER);
-    await generate(TESTER);
+    expect((await generate(TESTER)).data).toEqual({ state: 'unavailable' });
     expect(invitations().map(([, invitation]) => invitation.reservationId)).toEqual([
       'test-1',
       'test-2',
-      'test-1',
     ]);
+  });
+
+  it('never shares a reservation or passes 500 when many are asked for at once', async () => {
+    givenTestReservation('test-3');
+    givenInvitations(498, 'older');
+    vi.spyOn(Math, 'random').mockReturnValue(0); // Every request starts at the same reservation.
+    const replies = await Promise.all(Array.from({ length: 6 }, () => generate(TESTER)));
+    expect(replies.filter(({ data }) => 'link' in (data as object))).toHaveLength(2);
+    expect(invitations()).toHaveLength(500);
+    expect(
+      invitations()
+        .slice(498)
+        .map(([, invitation]) => invitation.reservationId),
+    ).toEqual(['test-1', 'test-2']);
   });
 
   it('has nothing to give when every guest has sent a flight', async () => {
@@ -674,6 +691,8 @@ describe('generateMagicLink', () => {
   });
 
   it('stops at 500 invitations in total, used or not', async () => {
+    givenTestReservation('test-3');
+    givenTestReservation('test-4');
     givenInvitations(300, 'test-1');
     givenInvitations(199, 'test-2');
     expect((await generate(TESTER)).data).toHaveProperty('link');
@@ -694,7 +713,7 @@ describe('generateMagicLink', () => {
     expect(invitations()[0][1].reservationId).toBe('MR-41000000');
   });
 
-  it('prefers an uninvited reservation globally, even past the first page and across wrap-around', async () => {
+  it('finds the one reservation without a link, even past the first page and across wrap-around', async () => {
     fake.docs.clear();
     // 1 reservation before the cursor (uninvited), 6 reservations at/after the cursor (all invited).
     givenTestReservation('MR-41000000');
@@ -715,20 +734,6 @@ describe('generateMagicLink', () => {
     const reply = await generate(TESTER);
     expect((reply.data as { record: { reservationId: string } }).record.reservationId).toBe(
       'MR-41000000',
-    );
-  });
-
-  it('falls back to an already-invited open reservation only when every open one has a link', async () => {
-    fake.docs.clear();
-    givenTestReservation('MR-41000000');
-    givenTestReservation('MR-70000000');
-    givenInvitations(1, 'MR-41000000');
-    givenInvitations(1, 'MR-70000000');
-    // Cursor MR-65000000 starts at MR-70000000, scans wrap-around MR-41000000, then falls back to MR-70000000.
-    vi.spyOn(Math, 'random').mockReturnValue(0.5);
-    const reply = await generate(TESTER);
-    expect((reply.data as { record: { reservationId: string } }).record.reservationId).toBe(
-      'MR-70000000',
     );
   });
 
@@ -774,7 +779,7 @@ describe('generateMagicLink', () => {
     expect(fake.reads).toBeLessThanOrEqual(8);
   });
 
-  it('falls back to an invited blank reservation when completed reservations are mixed throughout, without reading completed ones', async () => {
+  it('has nothing to give when every blank reservation has a link, and never reads completed ones', async () => {
     fake.docs.clear();
     const blankIds = ['MR-42000000', 'MR-55000000', 'MR-68000000', 'MR-82000000'];
     const blankSet = new Set(blankIds);
@@ -788,17 +793,14 @@ describe('generateMagicLink', () => {
       givenInvitations(1, id);
     }
     // Cursor MR-65000000: >= cursor has MR-68000000, MR-82000000 (both invited);
-    // wraps to < cursor with MR-42000000, MR-55000000 (both invited); falls back to MR-68000000.
+    // wraps to < cursor with MR-42000000, MR-55000000 (both invited).
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     fake.reads = 0;
-    const reply = await generate(TESTER);
-    expect(reply.status).toBe(200);
-    const { reservationId } = (reply.data as { record: { reservationId: string } }).record;
-    expect(reservationId).toBe('MR-68000000');
-    expect((fake.docs.get(`reservations/${reservationId}`) as Reservation).flightNumber).toBeNull();
-    // 1 count + (2 blank docs + 2 invite hits) + (2 blank docs + 2 invite hits) + 1 customer = 10 reads.
+    expect(await generate(TESTER)).toEqual({ status: 200, data: { state: 'unavailable' } });
+    expect(invitations()).toHaveLength(4);
+    // 1 count + (2 blank docs + 2 invite hits) + (2 blank docs + 2 invite hits) = 9 reads.
     // Completed reservations (~200) were never fetched.
-    expect(fake.reads).toBeLessThanOrEqual(12);
+    expect(fake.reads).toBeLessThanOrEqual(11);
   });
 
   it('never logs the link, its token, or sensitive identity details', async () => {
@@ -856,7 +858,7 @@ describe('generateMagicLink', () => {
           firebase: { sign_in_provider: 'password' },
         };
       }
-      throw new Error('auth/id-token-revoked');
+      throw authError('auth/id-token-revoked');
     });
 
     const allowed = await generate('Bearer google-ok');
@@ -1162,8 +1164,14 @@ describe('checkTesterAuth', () => {
     });
 
     it.each([
-      ['invalid token', new Error('auth/argument-error')],
-      ['revoked token', new Error('auth/id-token-revoked')],
+      [
+        'invalid token',
+        authError('auth/argument-error', 'Firebase ID token has invalid signature.'),
+      ],
+      ['expired token', authError('auth/id-token-expired')],
+      ['revoked token', authError('auth/id-token-revoked')],
+      ['disabled account', authError('auth/user-disabled')],
+      ['deleted account', authError('auth/user-not-found')],
     ])('returns 401 for %s and checks revocation', async (_, err) => {
       fake.verifyIdToken.mockRejectedValueOnce(err);
       expect(await check('Bearer bad-or-revoked')).toEqual({
@@ -1171,6 +1179,32 @@ describe('checkTesterAuth', () => {
         data: { error: 'sign-in-required' },
       });
       expect(fake.verifyIdToken).toHaveBeenCalledWith('bad-or-revoked', true);
+    });
+
+    it.each([
+      ['the account cannot be looked up', authError('app/network-error', 'secret detail')],
+      [
+        'there is no connection to fetch the keys',
+        authError('auth/argument-error', 'Error while making request: secret detail'),
+      ],
+      [
+        'the keys cannot be fetched',
+        authError(
+          'auth/argument-error',
+          'Error fetching public keys for Google certs: secret detail',
+        ),
+      ],
+    ])('returns 503, not 401, and logs only the code when %s', async (_, err) => {
+      fake.verifyIdToken.mockRejectedValue(err);
+      const unavailable = { status: 503, data: { error: 'try-again' } };
+      expect(await check('Bearer id-owner')).toEqual(unavailable);
+      expect(
+        await post(generateMagicLink, {}, 'application/json', { authorization: 'Bearer id-owner' }),
+      ).toEqual(unavailable);
+      expect(logger.error).toHaveBeenCalledTimes(2);
+      expect(logger.error).toHaveBeenCalledWith('A tester sign-in could not be checked', {
+        code: err.code,
+      });
     });
 
     it.each(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])(
@@ -1199,7 +1233,7 @@ describe('checkTesterAuth', () => {
       const forbiddenReply = await check(`Bearer ${secretToken}`);
       expect(forbiddenReply).toEqual({ status: 403, data: { error: 'not-a-tester' } });
 
-      fake.verifyIdToken.mockRejectedValueOnce(new Error('auth/id-token-revoked'));
+      fake.verifyIdToken.mockRejectedValueOnce(authError('auth/id-token-revoked'));
       const unauthReply = await check(`Bearer ${secretToken}`);
       expect(unauthReply).toEqual({ status: 401, data: { error: 'sign-in-required' } });
 

@@ -183,10 +183,10 @@ describe('TesterPage', () => {
 
     const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error());
     vi.stubGlobal('navigator', { clipboard: { writeText } });
-    await press('.actions button');
+    await press('.copy-btn');
     expect(writeText).toHaveBeenCalledWith('https://example.test/flight#abc');
     expect(page.querySelector('[role="status"]')?.textContent).toBe('Copied');
-    await press('.actions button');
+    await press('.copy-btn');
     expect(page.querySelector('[role="status"]')?.textContent).toContain("Couldn't copy");
     expect(page.querySelector('a.main'), 'the link is still there').not.toBeNull();
     expect(shown(), 'and so is the record').toContain('MR-12345678');
@@ -204,6 +204,29 @@ describe('TesterPage', () => {
     expect(page.querySelector('[role="alert"]')?.textContent).toContain(message);
     expect(page.querySelector('a.main')).toBeNull();
     expect(page.querySelector('button.main'), 'can try again').not.toBeNull();
+  });
+
+  it('keeps the link on screen when another can’t be made', async () => {
+    const link = (id: string) =>
+      new Response(JSON.stringify({ link: `https://example.test/#${id}` }));
+    server
+      .mockResolvedValueOnce(okAuth())
+      .mockResolvedValueOnce(link('first'))
+      .mockResolvedValueOnce(new Response('{}', { status: 503 }))
+      .mockResolvedValueOnce(link('second'));
+    const { page, press } = await open({ email: 'tester@example.test' });
+    await press('button.main');
+    await press('.create-btn');
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('Something went wrong');
+    expect(page.querySelector<HTMLAnchorElement>('a.main')?.href).toBe(
+      'https://example.test/#first',
+    );
+
+    await press('.create-btn');
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(page.querySelector<HTMLAnchorElement>('a.main')?.href).toBe(
+      'https://example.test/#second',
+    );
   });
 
   describe('Google sign-in and /api/tester-auth authorization', () => {

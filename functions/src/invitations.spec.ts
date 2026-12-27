@@ -8,7 +8,6 @@ import {
   invitationState,
   isOpen,
   newInvitation,
-  pickReservation,
   listSetting,
   MAX_ATTEMPTS,
   type Invitation,
@@ -38,9 +37,9 @@ describe('newInvitation', () => {
     expect(invitation.status).toBe('active');
   });
 
-  it('expires eight days after it is issued, a day after check-in', () => {
+  it('expires eight days and an hour after it is issued, a day after check-in', () => {
     const { invitation } = newInvitation('res-1001', NOW);
-    expect(invitation.expiresAt.toMillis()).toBe(NOW + 8 * DAY_MS);
+    expect(invitation.expiresAt.toMillis()).toBe(NOW + 8 * DAY_MS + 3_600_000);
   });
 });
 
@@ -100,35 +99,20 @@ describe('checkinDateFor', () => {
     expect(checkinDateFor(Date.parse('2026-12-19T05:00:00Z'))).toBe('2026-12-26');
   });
 
-  it('keeps a new link working until check-in day is over in US Eastern time', () => {
-    for (let hour = 0; hour < 24; hour++) {
-      const now = Date.parse('2026-12-18T05:00:00Z') + hour * 3_600_000; // Midnight Eastern, on.
-      const invited = { ...reservation, checkinDate: checkinDateFor(now) };
-      const endOfDay = Date.parse('2026-12-26T04:59:00Z');
-      expect(invitationState(newInvitation('res-1001', now).invitation, invited, endOfDay)).toBe(
-        'ok',
-      );
-    }
-  });
-});
-
-describe('pickReservation', () => {
-  const pick = (ids: string[], invited: string[], random: number) =>
-    pickReservation(ids, new Set(invited), () => random);
-
-  it('picks at random', () => {
-    expect(pick(['a', 'b', 'c'], [], 0)).toBe('a');
-    expect(pick(['a', 'b', 'c'], [], 0.99)).toBe('c');
-  });
-
-  it('prefers a reservation without a link, until they all have one', () => {
-    expect(pick(['a', 'b'], ['a'], 0)).toBe('b');
-    expect(pick(['a', 'b'], ['a', 'b'], 0)).toBe('a');
-  });
-
-  it('gives null when there are none', () => {
-    expect(pick([], [], 0)).toBeNull();
-  });
+  it.each([
+    ['in winter', '2026-12-18T05:00:00Z', '2026-12-26T04:59:00Z'],
+    ['when the clocks go back that day', '2027-10-31T04:00:00Z', '2027-11-08T04:59:00Z'],
+  ])(
+    'keeps a new link working until check-in day is over in US Eastern time, %s',
+    (_, midnight, endOfDay) => {
+      for (let hour = 0; hour < 24; hour++) {
+        const now = Date.parse(midnight) + hour * 3_600_000; // Midnight Eastern, on.
+        const invited = { ...reservation, checkinDate: checkinDateFor(now) };
+        const { invitation } = newInvitation('res-1001', now);
+        expect(invitationState(invitation, invited, Date.parse(endOfDay))).toBe('ok');
+      }
+    },
+  );
 });
 
 describe('invitationState', () => {

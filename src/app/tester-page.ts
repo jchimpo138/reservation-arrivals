@@ -59,8 +59,8 @@ type Status =
   | { step: 'idle' }
   | { step: 'busy'; action?: SignInMethod }
   | { step: 'failed'; message: string }
-  // copied: what happened when the tester pressed Copy link.
-  | { step: 'ready'; link: string; record?: LinkRecord; copied: string };
+  // copied: what happened when the tester pressed Copy. error: why another link couldn't be made.
+  | { step: 'ready'; link: string; record?: LinkRecord; copied: string; error?: string };
 
 function isAuthorizedBody(data: unknown): boolean {
   return (
@@ -90,11 +90,19 @@ function isGoogleUser(user: User, method: SignInMethod | null): boolean {
     } @else if (state === 'checking') {
       <p role="status">Checking access…</p>
     } @else if (state === 'signed-out') {
+      <div class="signin-banner">
+        <span class="banner-brand">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path
+              d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"
+            />
+          </svg>
+          <span>MRG Guest Arrivals</span>
+        </span>
+        <span class="banner-tag">Tester Portal</span>
+      </div>
       <h2>Sign in</h2>
-      <p>
-        Sign in to generate one-time guest arrival links. For security, Google sign-in is limited to
-        <code>&#64;monsterrg.com</code> accounts—or use the reviewer email and password below.
-      </p>
+      <p class="signin-lead">Create and share one-time guest arrival links.</p>
       @if (now.step === 'failed') {
         <p class="notice error" role="alert">{{ now.message }}</p>
       }
@@ -104,34 +112,105 @@ function isGoogleUser(user: User, method: SignInMethod | null): boolean {
         [attr.aria-disabled]="now.step === 'busy'"
         (click)="signInWithGoogle()"
       >
-        {{ now.step === 'busy' && now.action === 'google' ? 'Signing in…' : 'Sign in with Google' }}
-      </button>
-      <p class="divider" aria-hidden="true"><span>or</span></p>
-      <form [formGroup]="form" (ngSubmit)="signIn()" novalidate>
-        <label for="email">Email</label>
-        <input id="email" type="email" formControlName="email" autocomplete="username" />
-        <label for="password">Password</label>
-        <div class="password">
-          <input
-            id="password"
-            [type]="passwordShown() ? 'text' : 'password'"
-            formControlName="password"
-            autocomplete="current-password"
-            autocapitalize="off"
-            spellcheck="false"
+        <span class="google-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path
+              fill="#4285F4"
+              d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97Z"
+            />
+            <path
+              fill="#34A853"
+              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+            />
+            <path
+              fill="#EA4335"
+              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+            />
+          </svg>
+        </span>
+        <span class="google-label">{{
+          now.step === 'busy' && now.action === 'google' ? 'Signing in…' : 'Sign in with Google'
+        }}</span>
+        <svg class="google-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path
+            fill-rule="evenodd"
+            d="M7.293 14.707a1 1 0 0 1 0-1.414L10.586 10 7.293 6.707a1 1 0 0 1 1.414-1.414l4 4a1 1 0 0 1 0 1.414l-4 4a1 1 0 0 1-1.414 0Z"
+            clip-rule="evenodd"
           />
-          <button
-            type="button"
-            [attr.aria-label]="passwordShown() ? 'Hide password' : 'Show password'"
-            (click)="passwordShown.set(!passwordShown())"
-          >
-            {{ passwordShown() ? 'Hide' : 'Show' }}
-          </button>
-        </div>
-        <button type="submit" [attr.aria-disabled]="now.step === 'busy'">
-          {{ now.step === 'busy' && now.action === 'password' ? 'Signing in…' : 'Sign in' }}
+        </svg>
+      </button>
+      <p class="domain-note">
+        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path
+            fill-rule="evenodd"
+            d="M2.166 4.999A11.954 11.954 0 0 0 10 1.944a11.954 11.954 0 0 0 7.834 3.055c.11.65.166 1.32.166 2.001 0 5.225-3.34 9.67-8 11.317C5.34 16.67 2 12.225 2 7c0-.682.057-1.35.166-2.001Zm11.541 3.708a1 1 0 0 0-1.414-1.414L9 10.586 7.707 9.293a1 1 0 0 0-1.414 1.414l2 2a1 1 0 0 0 1.414 0l4-4Z"
+            clip-rule="evenodd"
+          />
+        </svg>
+        <span>Requires a monsterrg.com Google account</span>
+      </p>
+      <div class="reviewer-drawer" [class.open]="reviewerOpen()">
+        <button
+          type="button"
+          class="drawer-toggle"
+          [attr.aria-expanded]="reviewerOpen()"
+          aria-controls="reviewer-form"
+          (click)="reviewerOpen.set(!reviewerOpen())"
+        >
+          <span>External reviewer? Sign in with email</span>
+          <svg class="drawer-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path
+              fill-rule="evenodd"
+              d="M5.293 7.293a1 1 0 0 1 1.414 0L10 10.586l3.293-3.293a1 1 0 1 1 1.414 1.414l-4 4a1 1 0 0 1-1.414 0l-4-4a1 1 0 0 1 0-1.414Z"
+              clip-rule="evenodd"
+            />
+          </svg>
         </button>
-      </form>
+        <div id="reviewer-form" class="drawer-panel">
+          <div class="drawer-panel-inner">
+            <form [formGroup]="form" (ngSubmit)="signIn()" novalidate>
+              <label for="email">Reviewer email</label>
+              <input
+                id="email"
+                type="email"
+                formControlName="email"
+                autocomplete="username"
+                placeholder="reviewer@example.com"
+              />
+              <label for="password">Password</label>
+              <div class="password">
+                <input
+                  id="password"
+                  [type]="passwordShown() ? 'text' : 'password'"
+                  formControlName="password"
+                  autocomplete="current-password"
+                  autocapitalize="off"
+                  spellcheck="false"
+                />
+                <button
+                  type="button"
+                  [attr.aria-label]="passwordShown() ? 'Hide password' : 'Show password'"
+                  (click)="passwordShown.set(!passwordShown())"
+                >
+                  {{ passwordShown() ? 'Hide' : 'Show' }}
+                </button>
+              </div>
+              <button type="submit" [attr.aria-disabled]="now.step === 'busy'">
+                {{
+                  now.step === 'busy' && now.action === 'password'
+                    ? 'Signing in…'
+                    : 'Sign in with email'
+                }}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+      <p class="guest-help">Looking to add your flight? <a href="/flight">Guest instructions</a></p>
     } @else if (state === 'denied') {
       <h2>Tester access</h2>
       @if (now.step === 'failed') {
@@ -150,174 +229,246 @@ function isGoogleUser(user: User, method: SignInMethod | null): boolean {
           <span class="notice ready-pill">Link ready</span>
         }
       </div>
-      @if (now.step === 'ready') {
-        <p class="lead">
-          One-time guest link — valid until flight details are sent or check-in day ends.
-        </p>
-        <a class="button main" [href]="now.link" target="_blank" rel="noopener">
-          <span>Open magic link</span>
-          <svg viewBox="0 0 20 20" fill="currentColor" class="btn-icon" aria-hidden="true">
-            <path
-              fill-rule="evenodd"
-              d="M4.25 5.5a.75.75 0 0 0-.75.75v8.5c0 .414.336.75.75.75h8.5a.75.75 0 0 0 .75-.75v-4a.75.75 0 0 1 1.5 0v4A2.25 2.25 0 0 1 12.75 17h-8.5A2.25 2.25 0 0 1 2 14.75v-8.5A2.25 2.25 0 0 1 4.25 4h5a.75.75 0 0 1 0 1.5h-5Zm7.25-1.5a.75.75 0 0 1 .75-.75h4a.75.75 0 0 1 .75.75v4a.75.75 0 0 1-1.5 0V6.31l-5.47 5.47a.75.75 0 0 1-1.06-1.06l5.47-5.47H12.25a.75.75 0 0 1-.75-.75Z"
-              clip-rule="evenodd"
-            />
-          </svg>
-        </a>
-        <div class="actions pair">
-          <button
-            type="button"
-            class="secondary"
-            [class.copied]="now.copied === 'Copied'"
-            (click)="copy(now.link, now.record)"
-          >
-            @if (now.copied === 'Copied') {
-              <svg viewBox="0 0 20 20" fill="currentColor" class="btn-icon" aria-hidden="true">
+      <div class="ready-workspace" [class.is-refreshing]="refreshing()">
+        <div class="link-controls">
+          @if (now.step === 'ready') {
+            <p class="lead">
+              One-time guest link — valid until flight details are sent or check-in day ends.
+            </p>
+            @if (now.error) {
+              <p class="notice error" role="alert">{{ now.error }} The link below still works.</p>
+            }
+            <button
+              type="button"
+              class="secondary create-btn"
+              [attr.aria-disabled]="refreshing()"
+              (click)="create()"
+            >
+              <svg
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                class="btn-icon"
+                [class.spinning]="refreshing()"
+                aria-hidden="true"
+              >
                 <path
                   fill-rule="evenodd"
-                  d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z"
+                  d="M15.312 11.424a5.5 5.5 0 0 1-9.201 2.466l-.312-.311h2.433a.75.75 0 0 0 0-1.5H3.989a.75.75 0 0 0-.75.75v4.242a.75.75 0 0 0 1.5 0v-2.43l.31.31a7 7 0 0 0 11.712-3.138.75.75 0 0 0-1.449-.39Zm1.23-3.723a.75.75 0 0 0 .219-.53V2.929a.75.75 0 0 0-1.5 0V5.36l-.31-.31A7 7 0 0 0 3.239 8.188a.75.75 0 1 0 1.448.389A5.5 5.5 0 0 1 13.89 6.11l.311.31h-2.432a.75.75 0 0 0 0 1.5h4.243a.75.75 0 0 0 .53-.219Z"
                   clip-rule="evenodd"
                 />
               </svg>
-              <span>Copied</span>
-            } @else {
-              <svg viewBox="0 0 20 20" fill="currentColor" class="btn-icon" aria-hidden="true">
+              <span>{{ refreshing() ? 'Creating…' : 'Create another link' }}</span>
+            </button>
+            <a class="button main open-link" [href]="now.link" target="_blank" rel="noopener">
+              <span>Open magic link</span>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                class="btn-icon"
+                aria-hidden="true"
+              >
                 <path
-                  d="M7 3.5A1.5 1.5 0 0 1 8.5 2h3.879a1.5 1.5 0 0 1 1.06.44l3.122 3.12A1.5 1.5 0 0 1 17 6.622V12.5a1.5 1.5 0 0 1-1.5 1.5h-1v-3.379a3 3 0 0 0-.879-2.121L10.5 5.379A3 3 0 0 0 8.379 4.5H7v-1Z"
-                />
-                <path
-                  d="M4.5 6A1.5 1.5 0 0 0 3 7.5v9A1.5 1.5 0 0 0 4.5 18h7a1.5 1.5 0 0 0 1.5-1.5v-5.879a1.5 1.5 0 0 0-.44-1.06L9.44 6.439A1.5 1.5 0 0 0 8.378 6H4.5Z"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M15 4V2m0 14v-2M8 9h2m10 0h2M17.8 11.8L19 13M17.8 6.2L19 5M3 21l9-9M12.2 6.2L11 5"
                 />
               </svg>
-              <span>Copy link</span>
-            }
-          </button>
-          <button type="button" class="secondary" (click)="create()">
-            <svg viewBox="0 0 20 20" fill="currentColor" class="btn-icon" aria-hidden="true">
-              <path
-                fill-rule="evenodd"
-                d="M15.312 11.424a5.5 5.5 0 0 1-9.201 2.466l-.312-.311h2.433a.75.75 0 0 0 0-1.5H3.989a.75.75 0 0 0-.75.75v4.242a.75.75 0 0 0 1.5 0v-2.43l.31.31a7 7 0 0 0 11.712-3.138.75.75 0 0 0-1.449-.39Zm1.23-3.723a.75.75 0 0 0 .219-.53V2.929a.75.75 0 0 0-1.5 0V5.36l-.31-.31A7 7 0 0 0 3.239 8.188a.75.75 0 1 0 1.448.389A5.5 5.5 0 0 1 13.89 6.11l.311.31h-2.432a.75.75 0 0 0 0 1.5h4.243a.75.75 0 0 0 .53-.219Z"
-                clip-rule="evenodd"
-              />
-            </svg>
-            <span>Create another</span>
-          </button>
-        </div>
-        <p class="copy-status" role="status">{{ now.copied }}</p>
-        <div class="link-box">
-          <details class="link-preview">
-            <summary>
-              <span class="summary-label">
-                <svg viewBox="0 0 20 20" fill="currentColor" class="chevron" aria-hidden="true">
+            </a>
+            <p class="copy-status" role="status">{{ now.copied }}</p>
+            <div class="link-box">
+              <div class="link-preview">
+                <div class="link-preview-header">
+                  <span class="link-label">Magic link</span>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    [class.copied]="now.copied === 'Copied'"
+                    (click)="copy(now.link, now.record)"
+                  >
+                    @if (now.copied === 'Copied') {
+                      <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path
+                          fill-rule="evenodd"
+                          d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z"
+                          clip-rule="evenodd"
+                        />
+                      </svg>
+                      <span>Copied</span>
+                    } @else {
+                      <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path
+                          d="M7 3.5A1.5 1.5 0 0 1 8.5 2h3.879a1.5 1.5 0 0 1 1.06.44l3.122 3.12A1.5 1.5 0 0 1 17 6.622V12.5a1.5 1.5 0 0 1-1.5 1.5h-1v-3.379a3 3 0 0 0-.879-2.121L10.5 5.379A3 3 0 0 0 8.379 4.5H7v-1Z"
+                        />
+                        <path
+                          d="M4.5 6A1.5 1.5 0 0 0 3 7.5v9A1.5 1.5 0 0 0 4.5 18h7a1.5 1.5 0 0 0 1.5-1.5v-5.879a1.5 1.5 0 0 0-.44-1.06L9.44 6.439A1.5 1.5 0 0 0 8.378 6H4.5Z"
+                        />
+                      </svg>
+                      <span>Copy</span>
+                    }
+                  </button>
+                </div>
+                <code>{{ now.link }}</code>
+              </div>
+              <p class="tip">
+                <svg viewBox="0 0 20 20" fill="currentColor" class="tip-icon" aria-hidden="true">
                   <path
                     fill-rule="evenodd"
-                    d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z"
+                    d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-7-4a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM9 9a.75.75 0 0 0 0 1.5h.253a.25.25 0 0 1 .244.304l-.459 2.066A1.75 1.75 0 0 0 10.747 15H11a.75.75 0 0 0 0-1.5h-.253a.25.25 0 0 1-.244-.304l.459-2.066A1.75 1.75 0 0 0 9.253 9H9Z"
                     clip-rule="evenodd"
                   />
                 </svg>
-                Show full link
-              </span>
-              <span class="short-link">{{ shortLink(now.link) }}</span>
-            </summary>
-            <code>{{ now.link }}</code>
-          </details>
-          <p class="tip">
-            <svg viewBox="0 0 20 20" fill="currentColor" class="tip-icon" aria-hidden="true">
-              <path
-                fill-rule="evenodd"
-                d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-7-4a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM9 9a.75.75 0 0 0 0 1.5h.253a.25.25 0 0 1 .244.304l-.459 2.066A1.75 1.75 0 0 0 10.747 15H11a.75.75 0 0 0 0-1.5h-.253a.25.25 0 0 1-.244-.304l.459-2.066A1.75 1.75 0 0 0 9.253 9H9Z"
-                clip-rule="evenodd"
-              />
-            </svg>
-            <span
-              ><strong>Tip:</strong> After submitting the form, reopen this same link to verify
-              one-time use.</span
-            >
-          </p>
-        </div>
-        @if (now.record; as record) {
-          <div class="record-section">
-            <div class="record-heading">
-              <h3>Demo database record</h3>
-              <span>Flight saves here</span>
+                <span
+                  ><strong>Tip:</strong> After submitting the form, reopen this same link to verify
+                  one-time use.</span
+                >
+              </p>
             </div>
-            <div class="summary record-card">
-              <div class="guest-header">
-                <div class="guest-identity">
-                  <div class="guest-name">{{ record.name }}</div>
-                  <div class="guest-email">{{ record.email }}</div>
+          } @else {
+            <p class="lead">
+              Generate the same one-time arrival link that would be emailed to a guest before their
+              trip to collect flight details.
+            </p>
+            @if (now.step === 'failed') {
+              <p class="notice error" role="alert">{{ now.message }}</p>
+            }
+            <button
+              type="button"
+              class="main"
+              [attr.aria-disabled]="now.step === 'busy'"
+              (click)="create()"
+            >
+              <span>{{ now.step === 'busy' ? 'Creating…' : 'Create magic link' }}</span>
+              <svg viewBox="0 0 20 20" fill="currentColor" class="btn-icon" aria-hidden="true">
+                <path
+                  d="M10.75 4.75a.75.75 0 0 0-1.5 0v4.5h-4.5a.75.75 0 0 0 0 1.5h4.5v4.5a.75.75 0 0 0 1.5 0v-4.5h4.5a.75.75 0 0 0 0-1.5h-4.5v-4.5Z"
+                />
+              </svg>
+            </button>
+            <button type="button" class="secondary open-link" disabled>
+              <span>Open magic link</span>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                class="btn-icon"
+                aria-hidden="true"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M15 4V2m0 14v-2M8 9h2m10 0h2M17.8 11.8L19 13M17.8 6.2L19 5M3 21l9-9M12.2 6.2L11 5"
+                />
+              </svg>
+            </button>
+            <p class="copy-status" role="status"></p>
+            <div class="link-box">
+              <div class="link-preview is-empty">
+                <div class="link-preview-header">
+                  <span class="link-label">Magic link</span>
+                  <button type="button" class="copy-btn" disabled>
+                    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path
+                        d="M7 3.5A1.5 1.5 0 0 1 8.5 2h3.879a1.5 1.5 0 0 1 1.06.44l3.122 3.12A1.5 1.5 0 0 1 17 6.622V12.5a1.5 1.5 0 0 1-1.5 1.5h-1v-3.379a3 3 0 0 0-.879-2.121L10.5 5.379A3 3 0 0 0 8.379 4.5H7v-1Z"
+                      />
+                      <path
+                        d="M4.5 6A1.5 1.5 0 0 0 3 7.5v9A1.5 1.5 0 0 0 4.5 18h7a1.5 1.5 0 0 0 1.5-1.5v-5.879a1.5 1.5 0 0 0-.44-1.06L9.44 6.439A1.5 1.5 0 0 0 8.378 6H4.5Z"
+                      />
+                    </svg>
+                    <span>Copy</span>
+                  </button>
                 </div>
-                <div class="checkin-badge">
-                  <span class="badge-label">Check-in</span>
-                  <span class="badge-date">{{ record.checkinDate | date: 'EEE, MMM d, y' }}</span>
+                <code>No link created yet</code>
+              </div>
+              <p class="tip">
+                <svg viewBox="0 0 20 20" fill="currentColor" class="tip-icon" aria-hidden="true">
+                  <path
+                    fill-rule="evenodd"
+                    d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-7-4a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM9 9a.75.75 0 0 0 0 1.5h.253a.25.25 0 0 1 .244.304l-.459 2.066A1.75 1.75 0 0 0 10.747 15H11a.75.75 0 0 0 0-1.5h-.253a.25.25 0 0 1-.244-.304l.459-2.066A1.75 1.75 0 0 0 9.253 9H9Z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+                <span
+                  >Click <strong>Create magic link</strong> to generate a one-time guest URL.</span
+                >
+              </p>
+            </div>
+          }
+        </div>
+        @let record = now.step === 'ready' ? now.record : undefined;
+        <div class="record-section">
+          <div class="record-heading">
+            <h3>Demo database record</h3>
+            <span>Flight saves here</span>
+          </div>
+          <div class="record-card" [class.summary]="!!record" [class.is-empty]="!record">
+            <div class="guest-header">
+              <div class="guest-identity">
+                <div class="guest-name">{{ record?.name ?? '—' }}</div>
+                <div class="guest-email">
+                  {{ record?.email ?? 'Create a magic link to load a guest' }}
                 </div>
               </div>
-              <dl class="id-strip">
+              <div class="checkin-badge">
+                <span class="badge-label">Check-in</span>
+                <span class="badge-date">{{
+                  record ? (record.checkinDate | date: 'EEE, MMM d, y') : '—'
+                }}</span>
+              </div>
+            </div>
+            <dl class="id-strip">
+              <div>
+                <dt>Customer ID</dt>
+                <dd>{{ record?.customerId ?? '—' }}</dd>
+              </div>
+              <div>
+                <dt>Reservation ID</dt>
+                <dd>{{ record?.reservationId ?? '—' }}</dd>
+              </div>
+            </dl>
+            <div class="flight-pending">
+              <div class="pending-header">
+                <span class="pending-title">Flight details</span>
+                <span class="pending-tag">{{
+                  record ? 'Awaiting submission' : 'Pending link'
+                }}</span>
+              </div>
+              <dl class="pending-grid">
                 <div>
-                  <dt>Customer ID</dt>
-                  <dd>{{ record.customerId }}</dd>
+                  <dt>Airline</dt>
+                  <dd class="null-chip">null</dd>
                 </div>
                 <div>
-                  <dt>Reservation ID</dt>
-                  <dd>{{ record.reservationId }}</dd>
+                  <dt>Flight number</dt>
+                  <dd class="null-chip">null</dd>
+                </div>
+                <div>
+                  <dt>Arrival date</dt>
+                  <dd class="null-chip">null</dd>
+                </div>
+                <div>
+                  <dt>Arrival time</dt>
+                  <dd class="null-chip">null</dd>
+                </div>
+                <div>
+                  <dt>Number of guests</dt>
+                  <dd class="null-chip">null</dd>
+                </div>
+                <div>
+                  <dt>Comments <span class="field-meta">(optional)</span></dt>
+                  <dd class="null-chip">null</dd>
+                </div>
+                <div class="full-row">
+                  <dt>Confirmation <span class="field-meta">(server-generated)</span></dt>
+                  <dd class="null-chip">null</dd>
                 </div>
               </dl>
-              <div class="flight-pending">
-                <div class="pending-header">
-                  <span class="pending-title">Flight details</span>
-                  <span class="pending-tag">Awaiting submission</span>
-                </div>
-                <dl class="pending-grid">
-                  <div>
-                    <dt>Airline</dt>
-                    <dd class="null-chip">null</dd>
-                  </div>
-                  <div>
-                    <dt>Flight number</dt>
-                    <dd class="null-chip">null</dd>
-                  </div>
-                  <div>
-                    <dt>Arrival date</dt>
-                    <dd class="null-chip">null</dd>
-                  </div>
-                  <div>
-                    <dt>Arrival time</dt>
-                    <dd class="null-chip">null</dd>
-                  </div>
-                  <div>
-                    <dt>Number of guests</dt>
-                    <dd class="null-chip">null</dd>
-                  </div>
-                  <div>
-                    <dt>Comments <span class="field-meta">(optional)</span></dt>
-                    <dd class="null-chip">null</dd>
-                  </div>
-                  <div class="full-row">
-                    <dt>Confirmation <span class="field-meta">(server-generated)</span></dt>
-                    <dd class="null-chip">null</dd>
-                  </div>
-                </dl>
-              </div>
             </div>
           </div>
-        }
-      } @else {
-        <p class="lead">
-          Generate the same one-time arrival link that would be emailed to a guest before their trip
-          to collect flight details.
-        </p>
-        @if (now.step === 'failed') {
-          <p class="notice error" role="alert">{{ now.message }}</p>
-        }
-        <button
-          type="button"
-          class="main"
-          [attr.aria-disabled]="now.step === 'busy'"
-          (click)="create()"
-        >
-          {{ now.step === 'busy' ? 'Creating…' : 'Create magic link' }}
-        </button>
-      }
+        </div>
+      </div>
       <p class="account">
         <span class="signed-in"
           >Signed in as <strong>{{ email() }}</strong></span
@@ -329,8 +480,7 @@ function isGoogleUser(user: User, method: SignInMethod | null): boolean {
   styles: `
     .page-header,
     .record-heading,
-    .account,
-    .link-preview summary {
+    .account {
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -389,11 +539,6 @@ function isGoogleUser(user: User, method: SignInMethod | null): boolean {
       margin-top: 0;
       font-size: 0.9375rem;
     }
-    .actions .copied {
-      background: var(--green-tint);
-      border-color: var(--green);
-      color: var(--green-deep);
-    }
     .copy-status {
       margin: 0.45rem 0 0;
       color: var(--green-dark);
@@ -415,44 +560,9 @@ function isGoogleUser(user: User, method: SignInMethod | null): boolean {
     .link-preview {
       padding: 0.6rem 0.85rem;
     }
-    .link-preview summary {
-      gap: 0.75rem;
-      color: var(--green-dark);
-      font-weight: 700;
-      cursor: pointer;
-      list-style: none;
-    }
-    .link-preview summary::-webkit-details-marker {
-      display: none;
-    }
-    .link-preview[open] .chevron {
-      transform: rotate(90deg);
-    }
-    .summary-label {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
-      flex: none;
-    }
-    .chevron {
-      width: 0.9rem;
-      height: 0.9rem;
-      transition: transform 0.15s;
-    }
-    .short-link,
-    .link-preview code {
-      font-family: ui-monospace, monospace;
-    }
-    .short-link {
-      min-width: 0;
-      overflow: hidden;
-      color: var(--muted);
-      font-weight: 400;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
     .link-preview code {
       display: block;
+      font-family: ui-monospace, monospace;
       margin-top: 0.6rem;
       padding: 0.55rem 0.7rem;
       border: 1px solid #d5dbd3;
@@ -520,21 +630,6 @@ function isGoogleUser(user: User, method: SignInMethod | null): boolean {
         font-size: 2.25rem;
       }
     }
-    .divider {
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-      margin: 1rem 0 0.25rem;
-      color: var(--muted);
-      font-size: 0.875rem;
-      &::before,
-      &::after {
-        content: '';
-        flex: 1;
-        height: 1px;
-        background: #d5dbd3;
-      }
-    }
     .password {
       position: relative;
       input {
@@ -562,6 +657,8 @@ export class TesterPage implements OnDestroy {
   protected readonly email = signal<string | null>(null);
   protected readonly status = signal<Status>({ step: 'idle' });
   protected readonly passwordShown = signal(false);
+  protected readonly reviewerOpen = signal(false);
+  protected readonly refreshing = signal(false);
   protected readonly retryable = signal(false);
   private stopWatching?: () => void;
   private currentUser: User | null = null;
@@ -735,18 +832,29 @@ export class TesterPage implements OnDestroy {
 
   /** Asks the server for a new link. The server checks the account and picks the reservation. */
   protected async create() {
-    if (this.status().step === 'busy' || this.access() !== 'authorized') return;
+    if (this.status().step === 'busy' || this.refreshing() || this.access() !== 'authorized') {
+      return;
+    }
     const checkId = this.authCheckId;
     const isStale = () =>
       this.destroyed || checkId !== this.authCheckId || this.access() !== 'authorized';
-    this.status.set({ step: 'busy' });
+    const before = this.status();
+    // The link on screen still works, so it stays if another can't be made.
+    const fail = (message: string) =>
+      before.step === 'ready'
+        ? this.status.set({ ...before, copied: '', error: message })
+        : this.fail(message);
+    if (before.step === 'ready') {
+      this.refreshing.set(true);
+    } else {
+      this.status.set({ step: 'busy' });
+    }
     try {
       const user = (await testerAuth()).currentUser;
       const token = await this.readIdToken(user);
       if (isStale()) return;
       if (!token) {
-        this.fail(CREATE_FAILED[401]);
-        focusOn('app-tester-page .notice', this.injector);
+        fail(CREATE_FAILED[401]);
         return;
       }
       const response = await fetch('/api/magic-link', {
@@ -761,23 +869,22 @@ export class TesterPage implements OnDestroy {
       if (response.ok && data?.link) {
         this.status.set({ step: 'ready', link: data.link, record: data.record, copied: '' });
       } else if (response.ok && data?.state === 'unavailable') {
-        this.fail('No test reservations are available right now.');
+        fail('No test reservations are available right now.');
       } else {
-        this.fail(CREATE_FAILED[response.status] ?? 'Something went wrong. Please try again.');
+        fail(CREATE_FAILED[response.status] ?? 'Something went wrong. Please try again.');
       }
     } catch {
       if (isStale()) return;
-      this.fail('Something went wrong. Please try again.');
+      fail('Something went wrong. Please try again.');
+    } finally {
+      this.refreshing.set(false);
+      // The button that was pressed may be gone. An error comes before the "Link ready" note.
+      if (!isStale()) {
+        const now = this.status();
+        const failed = now.step === 'failed' || (now.step === 'ready' && now.error);
+        focusOn(`app-tester-page .notice${failed ? '.error' : ''}`, this.injector);
+      }
     }
-    // The button that was pressed may be gone.
-    focusOn('app-tester-page .notice', this.injector);
-  }
-
-  protected shortLink(link: string): string {
-    const hash = link.indexOf('#');
-    if (hash === -1) return link;
-    const token = link.slice(hash + 1);
-    return `/flight#${token.length > 12 ? `${token.slice(0, 12)}…` : token}`;
   }
 
   protected async copy(link: string, record?: LinkRecord) {

@@ -5,6 +5,7 @@ import {
   getFirestore,
   type DocumentReference,
   type QueryDocumentSnapshot,
+  type Transaction,
 } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { defineSecret, defineString } from 'firebase-functions/params';
@@ -57,17 +58,17 @@ function randomReservationCursor(): string {
 }
 
 /**
- * Picks an open (blank-flight) reservation starting from a random document-ID cursor and wrapping
- * around to the start of the collection. Prefers a reservation without an existing invitation
- * across the entire collection before falling back to an already-invited open reservation.
+ * Picks an open (blank-flight) reservation that has no invitation, starting from a random
+ * document-ID cursor and wrapping around to the start of the collection. Null when there are none:
+ * two links never share a reservation, or both could send a flight for it.
  */
 async function pickOpenReservation(
+  transaction: Transaction,
   cursor = randomReservationCursor(),
 ): Promise<{ id: string; data: Reservation } | null> {
   const reservations = db.collection('reservations');
   const invitations = db.collection('invitations');
   const seen = new Set<string>();
-  let fallback: { id: string; data: Reservation } | null = null;
 
   const scanRange = async (op: '>=' | '<') => {
     let lastDoc: QueryDocumentSnapshot | undefined;
@@ -79,7 +80,7 @@ async function pickOpenReservation(
         .limit(RESERVATION_PAGE_SIZE);
       if (lastDoc) query = query.startAfter(lastDoc);
 
-      const snap = await query.get();
+      const snap = await transaction.get(query);
       if (snap.empty) return null;
 
       const open: { id: string; data: Reservation }[] = [];
@@ -91,20 +92,15 @@ async function pickOpenReservation(
       }
 
       if (open.length > 0) {
-        const invitedSnap = await invitations
-          .where(
-            'reservationId',
-            'in',
-            open.map((r) => r.id),
-          )
-          .select('reservationId')
-          .get();
+        const openIds = open.map((r) => r.id);
+        const invitedSnap = await transaction.get(
+          invitations.where('reservationId', 'in', openIds).select('reservationId'),
+        );
         const invitedIds = new Set(
           invitedSnap.docs.map((doc) => doc.get('reservationId') as string),
         );
         const uninvited = open.find((r) => !invitedIds.has(r.id));
         if (uninvited) return uninvited;
-        fallback ??= open[0];
       }
 
       if (snap.docs.length < RESERVATION_PAGE_SIZE) return null;
@@ -112,7 +108,7 @@ async function pickOpenReservation(
     }
   };
 
-  return (await scanRange('>=')) ?? (await scanRange('<')) ?? fallback;
+  return (await scanRange('>=')) ?? (await scanRange('<'));
 }
 
 /**
@@ -157,7 +153,16 @@ export const checkInvitation = onRequest(async (req, res) => {
   res.json({ state, name, checkinDate: reservation.checkinDate });
 });
 
-type TesterAuthResult = 'authorized' | 'unauthenticated' | 'forbidden';
+/** unavailable: the sign-in couldn't be checked, which isn't the tester's fault. */
+type TesterAuthResult = 'authorized' | 'unauthenticated' | 'forbidden' | 'unavailable';
+
+/** Why Firebase refuses an ID token, besides a malformed one (see authorizeTester). */
+const REFUSED_TOKEN = [
+  'auth/id-token-expired',
+  'auth/id-token-revoked',
+  'auth/user-disabled',
+  'auth/user-not-found',
+];
 
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -193,8 +198,14 @@ async function authorizeTester(req: Request): Promise<TesterAuthResult> {
   try {
     // true: a disabled account, or one whose sign-ins were revoked, is refused at once.
     decoded = await getAuth().verifyIdToken(idToken, true);
-  } catch {
-    return 'unauthenticated';
+  } catch (error) {
+    const { code = '', message = '' } = error as { code?: string; message?: string };
+    // Firebase uses this code for a bad token, but also when it can't fetch Google's keys to check
+    // one. Only a bad token's message names the ID token.
+    const badToken = code === 'auth/argument-error' && message.includes('ID token');
+    if (badToken || REFUSED_TOKEN.includes(code)) return 'unauthenticated';
+    logger.error('A tester sign-in could not be checked', { code });
+    return 'unavailable';
   }
 
   if (typeof decoded?.uid === 'string' && listSetting(testerUids.value()).includes(decoded.uid)) {
@@ -212,7 +223,7 @@ async function authorizeTester(req: Request): Promise<TesterAuthResult> {
  * POST checkTesterAuth
  * Read-only authorization check for the tester page. Needs a signed-in Firebase account (401
  * otherwise) authorized via TESTER_UIDS or a verified Google account at @monsterrg.com (403
- * otherwise). Never reads or modifies Firestore.
+ * otherwise). 503 if the sign-in couldn't be checked. Never reads or modifies Firestore.
  */
 export const checkTesterAuth = onRequest(async (req, res) => {
   if (req.method !== 'POST') {
@@ -222,6 +233,10 @@ export const checkTesterAuth = onRequest(async (req, res) => {
   const auth = await authorizeTester(req);
   if (auth === 'unauthenticated') {
     res.status(401).json({ error: 'sign-in-required' });
+    return;
+  }
+  if (auth === 'unavailable') {
+    res.status(503).json({ error: 'try-again' });
     return;
   }
   if (auth !== 'authorized') {
@@ -235,11 +250,12 @@ export const checkTesterAuth = onRequest(async (req, res) => {
 /**
  * POST /api/magic-link
  * For the tester page. Needs a signed-in Firebase account (401 otherwise) authorized via
- * TESTER_UIDS or a verified Google account at @monsterrg.com (403 otherwise). Creates an
- * invitation for a random guest whose flight is still blank, moves their check-in to a week from
- * now, and returns the link with the database record it is for, so a tester can see that it's tied
- * to one. The request body is ignored, so the browser chooses nothing, and other invitations are
- * never touched. At most MAX_INVITATIONS are created, used or not.
+ * TESTER_UIDS or a verified Google account at @monsterrg.com (403 otherwise), or 503 if the sign-in
+ * couldn't be checked. Creates an invitation for a random reservation with a blank flight and no
+ * invitation yet, moves its check-in to a week from now, and returns the link with the database
+ * record it is for, so a tester can see that it's tied to one. The request body is ignored, so the
+ * browser chooses nothing, and other invitations are never touched. At most MAX_INVITATIONS are
+ * created, used or not.
  */
 export const generateMagicLink = onRequest(async (req, res) => {
   if (req.method !== 'POST') {
@@ -251,47 +267,44 @@ export const generateMagicLink = onRequest(async (req, res) => {
     res.status(401).json({ error: 'sign-in-required' });
     return;
   }
+  if (auth === 'unavailable') {
+    res.status(503).json({ error: 'try-again' });
+    return;
+  }
   if (auth !== 'authorized') {
     logger.warn('Magic link refused: account is not a tester');
     res.status(403).json({ error: 'not-a-tester' });
     return;
   }
 
-  const invitationCount = (await db.collection('invitations').count().get()).data().count;
-  if (invitationCount >= MAX_INVITATIONS) {
-    res.json({ state: 'unavailable' });
-    return;
-  }
+  // All in one transaction, so requests at the same moment can't share a reservation or go past
+  // MAX_INVITATIONS.
+  const made = await db.runTransaction(async (transaction) => {
+    const invitations = db.collection('invitations');
+    const { count } = (await transaction.get(invitations.count())).data();
+    const picked = count < MAX_INVITATIONS ? await pickOpenReservation(transaction) : null;
+    if (!picked) return null;
 
-  const picked = await pickOpenReservation();
-  if (!picked) {
-    res.json({ state: 'unavailable' });
-    return;
-  }
-
-  const { id: reservationId, data: reservation } = picked;
-  const checkinDate = checkinDateFor();
-  const next = newInvitation(reservationId);
-  const batch = db.batch(); // Both changes or neither.
-  batch.create(db.collection('invitations').doc(next.id), next.invitation);
-  // In production the CRM would email the guest a week before check-in. Creating a link stands in
-  // for that, so check-in moves to a week from now.
-  batch.update(db.collection('reservations').doc(reservationId), { checkinDate });
-  await batch.commit();
-  logger.info('Magic link created', { reservationId });
-
-  const customer = (await db.collection('customers').doc(reservation.customerId).get()).data() as
-    Customer | undefined;
-  res.json({
-    link: `${appUrl.value()}/flight#${next.token}`,
-    record: {
-      reservationId,
-      checkinDate,
-      customerId: reservation.customerId,
-      name: customer?.name,
-      email: customer?.email,
-    },
+    const reservationId = picked.id;
+    const { customerId } = picked.data;
+    const customer = (await transaction.get(db.collection('customers').doc(customerId))).data() as
+      Customer | undefined;
+    const checkinDate = checkinDateFor();
+    const { id, token, invitation } = newInvitation(reservationId);
+    transaction.create(invitations.doc(id), invitation);
+    // In production the CRM would email the guest a week before check-in. Creating a link stands in
+    // for that, so check-in moves to a week from now.
+    transaction.update(db.collection('reservations').doc(reservationId), { checkinDate });
+    const { name, email } = customer ?? {};
+    return { token, record: { reservationId, checkinDate, customerId, name, email } };
   });
+  if (!made) {
+    res.json({ state: 'unavailable' });
+    return;
+  }
+  const { token, record } = made;
+  logger.info('Magic link created', { reservationId: record.reservationId });
+  res.json({ link: `${appUrl.value()}/flight#${token}`, record });
 });
 
 /** Claims a link for one send, unless it stopped working, is already sending or is out of tries. */
