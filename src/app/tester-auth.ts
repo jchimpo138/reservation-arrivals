@@ -24,11 +24,15 @@ export function testerAuth(): Promise<Auth> {
           authDomain: 'demo-reservation-arrivals.firebaseapp.com',
         }
       : await (await fetch('/__/firebase/init.json')).json();
-    // Not getAuth(), which also loads pop-up sign-in scripts that the site's security policy blocks.
+    // Not getAuth(), which would load the pop-up sign-in scripts for everyone. The tester page
+    // passes the resolver they need only when someone signs in with Google.
     const testerAuth = initializeAuth(initializeApp(config), {
       persistence: [indexedDBLocalPersistence, browserLocalPersistence],
     });
     if (local) connectAuthEmulator(testerAuth, 'http://127.0.0.1:9399', { disableWarnings: true });
     return testerAuth;
-  })());
+  })().catch((error) => {
+    auth = undefined; // The next try starts over, such as after a lost connection.
+    throw error;
+  }));
 }

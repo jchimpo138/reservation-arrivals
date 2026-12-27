@@ -99,7 +99,19 @@ function takeToken(): string {
     }
     <!-- Only without a working link. Anyone else already has one. -->
     @if (view() === 'no-link' || view() === 'invalid') {
-      <p class="fine-print">Reviewing this demo? <a href="/tester">Sign in to create a link.</a></p>
+      <div class="tester-callout">
+        <span class="tester-callout-label">Tester Access</span>
+        <a class="button main" href="/">
+          <span>Tester sign in</span>
+          <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path
+              fill-rule="evenodd"
+              d="M3 10a.75.75 0 0 1 .75-.75h10.638L10.23 5.29a.75.75 0 1 1 1.04-1.08l5.5 5.25a.75.75 0 0 1 0 1.08l-5.5 5.25a.75.75 0 1 1-1.04-1.08l4.158-3.96H3.75A.75.75 0 0 1 3 10Z"
+              clip-rule="evenodd"
+            />
+          </svg>
+        </a>
+      </div>
     }
   `,
 })
@@ -148,7 +160,7 @@ export class InvitePage {
     }
   }
 
-  /** Marks the submission complete and clears the saved token so reloads return home. */
+  /** Marks the submission complete and forgets the link, so a reload asks for one. */
   protected onSent() {
     clearSavedToken();
     this.sent.set(true);

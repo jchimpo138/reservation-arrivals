@@ -61,7 +61,7 @@ async function seed() {
     .catch(() => undefined); // not there yet
   await getAuth().createUser(TESTER);
   console.log(
-    `tester page: ${APP_URL}/tester, sign in as ${TESTER.email} / ${TESTER.password} (emulator only)`,
+    `tester page: ${APP_URL}/, sign in as ${TESTER.email} / ${TESTER.password} (emulator only)`,
   );
   console.log(
     'Flights go to a challenge stub. For a failure, put test:422, test:401, test:500,',

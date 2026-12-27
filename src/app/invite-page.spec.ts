@@ -54,7 +54,7 @@ describe('InvitePage', () => {
   it('asks for a link, without calling the server, when there is none', async () => {
     await open('/flight');
     expect(host.textContent).toContain('Open your personal link');
-    expect(host.querySelector('a')?.getAttribute('href')).toBe('/tester');
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/');
     expect(server).not.toHaveBeenCalled();
   });
 
