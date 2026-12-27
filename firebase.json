@@ -71,13 +71,6 @@
         }
       },
       {
-        "source": "/api/tester-auth",
-        "function": {
-          "functionId": "checkTesterAuth",
-          "region": "us-central1"
-        }
-      },
-      {
         "regex": "^[^.]*$",
         "destination": "/index.html"
       }

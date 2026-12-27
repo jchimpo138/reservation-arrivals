@@ -31,8 +31,5 @@ export function testerAuth(): Promise<Auth> {
     });
     if (local) connectAuthEmulator(testerAuth, 'http://127.0.0.1:9399', { disableWarnings: true });
     return testerAuth;
-  })().catch((error) => {
-    auth = undefined; // The next try starts over, such as after a lost connection.
-    throw error;
-  }));
+  })());
 }
