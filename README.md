@@ -44,8 +44,8 @@ Styled after `mrgvacationpackages.com`: its green, Oswald and Lato.
 
 ## Try it
 
-1. Open the [tester page](https://mrg-flight-info.web.app/tester) and sign in. The sign-in is in the
-   email I sent with this repo.
+1. Open the [tester page](https://mrg-flight-info.web.app/tester) and sign in with any Google
+   account, or use the login in the email I sent with this repo.
 2. Press **Create magic link** and open the link. This stands in for the email a guest would get.
 3. Fill in the flight form, check the details and send them.
 
@@ -122,7 +122,8 @@ both cases the form keeps what the guest typed.
   has 32 random bytes, holds no reservation ID or email address, and is stored only as its SHA-256
   hash.
 - **Strict HTTP headers and POST-only endpoints.** `firebase.json` sets a Content Security Policy
-  (no inline scripts, `frame-ancestors 'none'`, restricted `connect-src`), `X-Frame-Options: DENY`,
+  (no inline scripts, `frame-ancestors 'none'`, restricted `connect-src`, and no
+  outside scripts except Google sign-in's), `X-Frame-Options: DENY`,
   `X-Content-Type-Options: nosniff`, `Referrer-Policy` and `Permissions-Policy`. All three functions
   accept only `POST`. `checkInvitation` and `submitFlight` read the link token only from a JSON
   body, so a plain HTML form post can't use a link. `generateMagicLink` ignores the body and needs a
@@ -135,13 +136,15 @@ both cases the form keeps what the guest typed.
 - **Sends to the API are capped.** Each link gets up to 20 tries at sending (details that fail the
   checks don't count), and at most 500 links can exist, so this app sends the challenge endpoint
   at most 10,000 flights.
-- **Only approved testers can create links.** `generateMagicLink` verifies the Firebase ID token
-  with revocation checks (`verifyIdToken(token, true)`) and checks `TESTER_UIDS` server-side.
+- **Creating a link needs a sign-in.** Any Google account works, to keep the demo easy to try, and
+  so does the reviewer account in `TESTER_UIDS`. `generateMagicLink` verifies the Firebase ID token
+  server-side with revocation checks (`verifyIdToken(token, true)`). In production the CRM would
+  create the links instead.
 - **Browsers can't touch the database.** Firestore's rules refuse everyone except the server.
 - **No tokens or guest details in server logs.** Logs record the reservation ID, the outcome or
-  link state, the names of invalid fields, the challenge endpoint's status and response time, and
-  the tester's user ID when a link is created. They never record link tokens or their hashes, the
-  API token, guest names or the details entered.
+  link state, the names of invalid fields, and the challenge endpoint's status and response time.
+  They never record link tokens or their hashes, the API token, who created a link, guest names or
+  the details entered.
 - **Slow starts are shortened.** The API can take over 10 seconds to wake after a quiet spell, so
   opening a link wakes it (at most once every 5 minutes per instance) while the guest fills in the
   form.

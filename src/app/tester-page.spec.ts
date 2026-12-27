@@ -5,6 +5,7 @@ const firebase = vi.hoisted(() => ({
   auth: { currentUser: { getIdToken: async () => 'id-token' } },
   onChange: (_user: { email: string } | null) => {},
   signIn: vi.fn(),
+  signInWithPopup: vi.fn(),
 }));
 vi.mock('firebase/app', () => ({ initializeApp: () => ({}) }));
 vi.mock('firebase/auth', () => ({
@@ -17,6 +18,11 @@ vi.mock('firebase/auth', () => ({
     return () => undefined;
   },
   signInWithEmailAndPassword: firebase.signIn,
+  signInWithPopup: firebase.signInWithPopup,
+  browserPopupRedirectResolver: {},
+  GoogleAuthProvider: class {
+    setCustomParameters() {}
+  },
   signOut: async () => firebase.onChange(null),
 }));
 
@@ -62,6 +68,20 @@ describe('TesterPage', () => {
       );
     },
   );
+
+  it('signs in with Google, and explains a closed window', async () => {
+    const { page, press } = await open(null);
+    firebase.signInWithPopup.mockRejectedValueOnce({ code: 'auth/popup-closed-by-user' });
+    await press('button.google');
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('window closed');
+
+    firebase.signInWithPopup.mockImplementationOnce(async () =>
+      firebase.onChange({ email: 'anyone@example.test' }),
+    );
+    await press('button.google');
+    expect(page.querySelector('.account')?.textContent).toContain('anyone@example.test');
+    expect(page.querySelector('button.main'), 'can create a link').not.toBeNull();
+  });
 
   it('shows and hides the typed password, and hides it again when signing in', async () => {
     firebase.signIn.mockRejectedValue({ code: 'auth/wrong-password' });

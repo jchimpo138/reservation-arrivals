@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase-admin/app';
-import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getAuth } from 'firebase-admin/auth';
 import {
   FieldPath,
   getFirestore,
@@ -47,10 +47,8 @@ const flightApiToken = defineSecret('FLIGHT_API_TOKEN');
 const MAX_INVITATIONS = 500;
 /** How many reservations generateMagicLink reads per page when scanning from a random cursor. */
 const RESERVATION_PAGE_SIZE = 5;
-/** Firebase Auth user IDs allowed to create magic links, e.g. `tester-1`. Empty: nobody. */
+/** Firebase Auth user IDs that can create magic links without Google, e.g. `tester-1`. */
 const testerUids = defineString('TESTER_UIDS', { default: '' });
-/** Google Workspace email domain allowed to use tester endpoints. */
-const ALLOWED_GOOGLE_DOMAIN = 'monsterrg.com';
 
 /** A random ID in fakeGuests()'s MR-40000000..MR-89999999 range, used as a cursor. */
 function randomReservationCursor(): string {
@@ -153,125 +151,44 @@ export const checkInvitation = onRequest(async (req, res) => {
   res.json({ state, name, checkinDate: reservation.checkinDate });
 });
 
-/** unavailable: the sign-in couldn't be checked, which isn't the tester's fault. */
-type TesterAuthResult = 'authorized' | 'unauthenticated' | 'forbidden' | 'unavailable';
-
-/** Why Firebase refuses an ID token, besides a malformed one (see authorizeTester). */
-const REFUSED_TOKEN = [
-  'auth/id-token-expired',
-  'auth/id-token-revoked',
-  'auth/user-disabled',
-  'auth/user-not-found',
-];
-
-function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-function hasAllowedGoogleDomain(email: string): boolean {
-  const parts = normalizeEmail(email).split('@');
-  if (parts.length !== 2) return false;
-  const [localPart, domain] = parts;
-  return localPart.length > 0 && !/\s/.test(localPart) && domain === ALLOWED_GOOGLE_DOMAIN;
-}
-
-function isAuthorizedGoogleTester(decoded: DecodedIdToken | null | undefined): boolean {
-  if (!decoded) return false;
-  if (decoded.firebase?.sign_in_provider !== 'google.com') return false;
-  if (decoded.email_verified !== true) return false;
-  if (typeof decoded.email !== 'string') return false;
-  return hasAllowedGoogleDomain(decoded.email);
-}
-
 /**
- * Verifies the Bearer Firebase ID token (with revocation checking) and authorizes the caller if:
- * - Rule A: their UID is in TESTER_UIDS (provider-agnostic), or
- * - Rule B: they signed in with Google (`google.com`), have `email_verified === true`, and their
- *   normalized email domain is exactly `monsterrg.com`.
- * Otherwise denies by default.
+ * Whether the signed-in account may create links: any Google account, or one in TESTER_UIDS. Null
+ * without a valid Firebase ID token.
  */
-async function authorizeTester(req: Request): Promise<TesterAuthResult> {
+async function isTester(req: Request): Promise<boolean | null> {
   const idToken = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
-  if (!idToken) return 'unauthenticated';
-
-  let decoded: DecodedIdToken;
+  if (!idToken) return null;
   try {
     // true: a disabled account, or one whose sign-ins were revoked, is refused at once.
-    decoded = await getAuth().verifyIdToken(idToken, true);
-  } catch (error) {
-    const { code = '', message = '' } = error as { code?: string; message?: string };
-    // Firebase uses this code for a bad token, but also when it can't fetch Google's keys to check
-    // one. Only a bad token's message names the ID token.
-    const badToken = code === 'auth/argument-error' && message.includes('ID token');
-    if (badToken || REFUSED_TOKEN.includes(code)) return 'unauthenticated';
-    logger.error('A tester sign-in could not be checked', { code });
-    return 'unavailable';
+    const { uid, firebase } = await getAuth().verifyIdToken(idToken, true);
+    return (
+      firebase.sign_in_provider === 'google.com' || listSetting(testerUids.value()).includes(uid)
+    );
+  } catch {
+    return null;
   }
-
-  if (typeof decoded?.uid === 'string' && listSetting(testerUids.value()).includes(decoded.uid)) {
-    return 'authorized';
-  }
-
-  if (isAuthorizedGoogleTester(decoded)) {
-    return 'authorized';
-  }
-
-  return 'forbidden';
 }
-
-/**
- * POST checkTesterAuth
- * Read-only authorization check for the tester page. Needs a signed-in Firebase account (401
- * otherwise) authorized via TESTER_UIDS or a verified Google account at @monsterrg.com (403
- * otherwise). 503 if the sign-in couldn't be checked. Never reads or modifies Firestore.
- */
-export const checkTesterAuth = onRequest(async (req, res) => {
-  if (req.method !== 'POST') {
-    res.status(405).end();
-    return;
-  }
-  const auth = await authorizeTester(req);
-  if (auth === 'unauthenticated') {
-    res.status(401).json({ error: 'sign-in-required' });
-    return;
-  }
-  if (auth === 'unavailable') {
-    res.status(503).json({ error: 'try-again' });
-    return;
-  }
-  if (auth !== 'authorized') {
-    logger.warn('Tester auth refused: account is not a tester');
-    res.status(403).json({ error: 'not-a-tester' });
-    return;
-  }
-  res.json({ authorized: true });
-});
 
 /**
  * POST /api/magic-link
- * For the tester page. Needs a signed-in Firebase account (401 otherwise) authorized via
- * TESTER_UIDS or a verified Google account at @monsterrg.com (403 otherwise), or 503 if the sign-in
- * couldn't be checked. Creates an invitation for a random reservation with a blank flight and no
- * invitation yet, moves its check-in to a week from now, and returns the link with the database
- * record it is for, so a tester can see that it's tied to one. The request body is ignored, so the
- * browser chooses nothing, and other invitations are never touched. At most MAX_INVITATIONS are
- * created, used or not.
+ * For the tester page. Needs a signed-in Firebase account (401 otherwise): any Google account, or
+ * one in TESTER_UIDS (403 otherwise). Creates an invitation for a random reservation with a blank
+ * flight and no invitation yet, moves its check-in to a week from now, and returns the link with
+ * the database record it is for, so a tester can see that it's tied to one. The request body is
+ * ignored, so the browser chooses nothing, and other invitations are never touched. At most
+ * MAX_INVITATIONS are created, used or not.
  */
 export const generateMagicLink = onRequest(async (req, res) => {
   if (req.method !== 'POST') {
     res.status(405).end();
     return;
   }
-  const auth = await authorizeTester(req);
-  if (auth === 'unauthenticated') {
+  const tester = await isTester(req);
+  if (tester === null) {
     res.status(401).json({ error: 'sign-in-required' });
     return;
   }
-  if (auth === 'unavailable') {
-    res.status(503).json({ error: 'try-again' });
-    return;
-  }
-  if (auth !== 'authorized') {
+  if (!tester) {
     logger.warn('Magic link refused: account is not a tester');
     res.status(403).json({ error: 'not-a-tester' });
     return;

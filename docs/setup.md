@@ -38,14 +38,16 @@ Install the dependencies first: `npm install`, which also installs `functions/`.
    pass `--project <project-id>` instead, so the local default stays the demo project.
 2. Create the Firestore database in `us-central1` (it can't be changed later), in production mode.
 3. Register a web app, so Hosting serves its settings at `/__/firebase/init.json`.
-4. In Authentication, turn on Email/Password, turn off sign-up, and add the tester user with a
-   strong password. Share the sign-in privately; it never goes in this repository.
+4. In Authentication, turn on Google (set a support email) and Email/Password, and add the reviewer
+   user with a strong password. Share that sign-in privately; it never goes in this repository.
+   Leave **Settings → User actions → Enable create (sign-up)** on: with it off, Firebase refuses any
+   Google account that hasn't signed in before.
 5. Create `functions/.env.<project-id>` (no secrets):
 
    ```
    APP_URL=<site's https address>
    CANDIDATE_NAME=<your name, as the challenge endpoint should see it>
-   TESTER_UIDS=<tester user ID>
+   TESTER_UIDS=<reviewer user ID>
    ```
 
 6. Run `firebase functions:secrets:set FLIGHT_API_TOKEN --project <project-id>` and paste
@@ -59,11 +61,14 @@ Install the dependencies first: `npm install`, which also installs `functions/`.
    deploy again.
 9. Sign in at `<site-url>/tester`, create a link and open it.
 
-The tester page stops creating links once about 500 invitations exist.
+The tester page stops creating links once 500 invitations exist, or every reservation with a blank
+flight has one.
 
 The security headers, including the Content Security Policy, are in
 [firebase.json](../firebase.json). Anything new the pages load from another site has to be allowed
-there. The policy blocks the Auth emulator, so sign in to the local tester page on port 4300, not 5200.
+there, and Google sign-in needs your project's `firebaseapp.com` address in place of
+`mrg-flight-info.firebaseapp.com`. The policy blocks the Auth emulator, so sign in to the local
+tester page on port 4300, not 5200.
 
 ## Loading the guests
 

@@ -1,7 +1,14 @@
 import { DatePipe } from '@angular/common';
 import { Component, inject, Injector, OnDestroy, signal } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import {
+  browserPopupRedirectResolver,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
 import { focusOn } from './focus-on';
 import { testerAuth } from './tester-auth';
 
@@ -15,6 +22,9 @@ const SIGN_IN_FAILED: Record<string, string> = {
   'auth/missing-password': 'The email or password is incorrect.',
   'auth/user-disabled': 'This account is disabled.',
   'auth/too-many-requests': 'Too many attempts. Please wait a few minutes and try again.',
+  'auth/popup-blocked': 'Allow pop-ups for this site and try again.',
+  'auth/popup-closed-by-user':
+    'The Google window closed before you signed in. Try again, or use the email and password below.',
 };
 
 /** What the server's reply means for the tester. */
@@ -49,10 +59,22 @@ type Status =
       <p role="status">Loading…</p>
     } @else if (email() === null) {
       <h2>Sign in</h2>
-      <p>Sign in with the demo reviewer account to generate one-time guest arrival links.</p>
+      <p>
+        Sign in with any Google account, or the demo reviewer account, to generate one-time guest
+        arrival links.
+      </p>
       @if (now.step === 'failed') {
         <p class="notice error" role="alert">{{ now.message }}</p>
       }
+      <button
+        type="button"
+        class="google"
+        [attr.aria-disabled]="now.step === 'busy'"
+        (click)="signInWithGoogle()"
+      >
+        Sign in with Google
+      </button>
+      <p class="divider" aria-hidden="true">or</p>
       <form [formGroup]="form" (ngSubmit)="signIn()" novalidate>
         <label for="email">Email</label>
         <input id="email" type="email" formControlName="email" autocomplete="username" />
@@ -170,6 +192,22 @@ type Status =
       gap: 0 1.5rem;
       margin: 0.5rem 0 0;
     }
+    .divider {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      margin: 1rem 0 0.25rem;
+      color: var(--muted);
+      font-size: 0.875rem;
+
+      &::before,
+      &::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: #d5dbd3;
+      }
+    }
     .password {
       position: relative;
 
@@ -259,9 +297,26 @@ export class TesterPage implements OnDestroy {
       await signInWithEmailAndPassword(await testerAuth(), email.trim(), password);
       this.form.reset();
     } catch (error) {
-      const code = (error as { code?: string }).code ?? '';
-      this.fail(SIGN_IN_FAILED[code] ?? 'Sign-in failed. Please try again.');
+      this.signInFailed(error);
     }
+  }
+
+  protected async signInWithGoogle() {
+    if (this.status().step === 'busy') return;
+    this.status.set({ step: 'busy' });
+    const google = new GoogleAuthProvider();
+    google.setCustomParameters({ prompt: 'select_account' }); // Lets them pick which account.
+    try {
+      // Once it works, onAuthStateChanged shows the next part of the page.
+      await signInWithPopup(await testerAuth(), google, browserPopupRedirectResolver);
+    } catch (error) {
+      this.signInFailed(error);
+    }
+  }
+
+  private signInFailed(error: unknown) {
+    const code = (error as { code?: string }).code ?? '';
+    this.fail(SIGN_IN_FAILED[code] ?? 'Sign-in failed. Please try again.');
   }
 
   /** Asks the server for a new link. The server checks the account and picks the reservation. */
