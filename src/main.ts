@@ -5,15 +5,14 @@ import { App } from './app/app';
 import { InvitePage } from './app/invite-page';
 
 const routes: Routes = [
-  // Loaded only when opened, so /flight guests never download the Firebase sign-in code.
+  { path: 'flight', component: InvitePage, title: 'Your flight details' },
+  // Loaded only when opened, so guests never download the Firebase sign-in code.
   {
-    path: '',
-    pathMatch: 'full',
+    path: 'tester',
     loadComponent: () => import('./app/tester-page').then((m) => m.TesterPage),
     title: 'Reservation Arrivals',
   },
-  { path: 'flight', component: InvitePage, title: 'Your flight details' },
-  { path: '**', redirectTo: '' },
+  { path: '**', redirectTo: 'flight' },
 ];
 
 bootstrapApplication(App, {

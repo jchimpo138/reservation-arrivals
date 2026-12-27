@@ -6,9 +6,7 @@ import { RouterOutlet } from '@angular/router';
   selector: 'app-root',
   template: `
     <header class="site-header">
-      <h1>
-        <a href="/"><img src="/favicon.svg" alt="" width="36" height="36" />Reservation Arrivals</a>
-      </h1>
+      <h1><img src="/favicon.svg" alt="" width="36" height="36" />Reservation Arrivals</h1>
     </header>
     <main>
       <div class="card">
