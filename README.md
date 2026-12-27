@@ -44,7 +44,7 @@ Styled after `mrgvacationpackages.com`: its green, Oswald and Lato.
 
 ## Try it
 
-1. Open the [tester page](https://mrg-flight-info.web.app/tester) and sign in with your
+1. Open the [tester page](https://mrg-flight-info.web.app/) and sign in with your
    `@monsterrg.com` Google account, or use the reviewer credentials in the email I sent with this
    repo.
 2. Press **Create magic link** and open the link. This stands in for the email a guest would get.
@@ -246,7 +246,7 @@ prints:
 
 - **Guest links:** Ctrl+click the one marked "ready to use" to open the form. The others show an
   expired and a closed link.
-- **A tester sign-in** for <http://localhost:4300/tester>, where you can create more links, until
+- **A tester sign-in** for <http://localhost:4300/>, where you can create more links, until
   500 exist. Use port 4300: the Hosting emulator on port 5200 serves the same app with the live
   site's security policy, which blocks sign-in to the Auth emulator.
 

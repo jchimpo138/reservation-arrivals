@@ -38,10 +38,12 @@ Install the dependencies first: `npm install`, which also installs `functions/`.
    pass `--project <project-id>` instead, so the local default stays the demo project.
 2. Create the Firestore database in `us-central1` (it can't be changed later), in production mode.
 3. Register a web app, so Hosting serves its settings at `/__/firebase/init.json`.
-4. In Authentication, turn on Email/Password (turn off sign-up and add the tester user with a
-   strong password; share the sign-in privately, never in this repository) and turn on the Google
-   sign-in provider (set a support email and confirm your Hosting domains under **Settings →
-   Authorized domains**) so verified `@monsterrg.com` Google accounts can sign in.
+4. In Authentication, turn on Email/Password (add the tester user with a strong password; share the
+   sign-in privately, never in this repository) and turn on the Google sign-in provider (set a
+   support email and confirm your Hosting domains under **Settings → Authorized domains**) so
+   verified `@monsterrg.com` Google accounts can sign in. Leave **Settings → User actions → Enable
+   create (sign-up)** on: with it off, Firebase refuses any Google account that hasn't signed in
+   before. An account alone gives no access, because the server checks who can create links.
 5. Create `functions/.env.<project-id>` (no secrets):
 
    ```
@@ -59,9 +61,10 @@ Install the dependencies first: `npm install`, which also installs `functions/`.
    ask, such as in CI, it stops before releasing the site: run
    `firebase functions:artifacts:setpolicy --project <project-id> --location us-central1`, then
    deploy again.
-9. Sign in at `<site-url>/tester`, create a link and open it.
+9. Sign in at `<site-url>/`, create a link and open it.
 
-The tester page stops creating links once about 500 invitations exist.
+The tester page stops creating links once 500 invitations exist, or every reservation with a blank
+flight has one.
 
 The security headers, including the Content Security Policy, are in
 [firebase.json](../firebase.json). Anything new the pages load from another site has to be allowed
