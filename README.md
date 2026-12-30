@@ -1,5 +1,7 @@
 # Reservation Arrivals
 
+This project has an upgraded version: [Reservation Arrivals V2](https://github.com/jchimpo138/reservation-arrivals-v2).
+
 [![Tests](https://github.com/jchimpo138/reservation-arrivals/actions/workflows/tests.yml/badge.svg)](https://github.com/jchimpo138/reservation-arrivals/actions/workflows/tests.yml)
 
 A guest with an upcoming trip opens a personal link, enters their arrival flight, and the details
